@@ -1,0 +1,59 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS (universal)
+            os: macos-14
+          - name: Windows
+            os: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Validate plugins (pluginval)
+        if: runner.os == 'macOS'
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          PV=pluginval.app/Contents/MacOS/pluginval
+          ARTEFACTS=build/plugin/FMSynthPlugin_artefacts/Release
+          $PV --strictness-level 5 --skip-gui-tests --validate "$ARTEFACTS/VST3/FM Synth.vst3"
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$ARTEFACTS/AU/FM Synth.component" ~/Library/Audio/Plug-Ins/Components/
+          $PV --strictness-level 5 --skip-gui-tests --validate ~/Library/Audio/Plug-Ins/Components/"FM Synth.component"
+
+      - name: Collect plugins
+        shell: bash
+        run: |
+          mkdir -p dist
+          ARTEFACTS=build/plugin/FMSynthPlugin_artefacts/Release
+          cp -R "$ARTEFACTS/VST3/"*.vst3 dist/
+          if [ -d "$ARTEFACTS/AU" ]; then cp -R "$ARTEFACTS/AU/"*.component dist/; fi
+          cp -R "$ARTEFACTS/Standalone/"* dist/
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: FM-Synth-${{ runner.os }}
+          path: dist
