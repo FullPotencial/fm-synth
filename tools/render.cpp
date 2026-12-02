@@ -71,6 +71,10 @@ Patch bell() {
     op(p, 4).out = 0.0f;
     op(p, 1).pan = -0.4f;
     op(p, 3).pan = 0.4f;
+    p.effects.reverb.enabled = true;
+    p.effects.reverb.size = 0.8f;
+    p.effects.reverb.decay = 4.0f;
+    p.effects.reverb.mix = 0.3f;
     return p;
 }
 
@@ -96,6 +100,13 @@ Patch epiano() {
     for (auto& o : p.ops)
         o.rateScaling = 0.4f;
     p.velocitySensitivity = 0.5f;
+    // The chorus that went with every DX piano.
+    p.effects.chorus.enabled = true;
+    p.effects.chorus.rate = 0.7f;
+    p.effects.chorus.depth = 0.6f;
+    p.effects.chorus.mix = 0.45f;
+    p.effects.reverb.enabled = true;
+    p.effects.reverb.mix = 0.15f;
     return p;
 }
 
@@ -111,6 +122,27 @@ Patch bass() {
     op(p, 3).coarse = 0.5f;
     op(p, 3).level = 92.0f;
     op(p, 3).envelope = EnvelopeShape::adsr(0.001f, 1.5f, 0.8f, 0.08f);
+    return p;
+}
+
+// Growl bass: the bass above pushed through the wavefolder, then a resonant
+// low-pass whose envelope gives every note a "wow".
+Patch growl() {
+    Patch p = bass();
+    p.drive.enabled = true;
+    p.drive.type = DriveType::Wavefolder;
+    p.drive.amount = 0.35f;
+    p.filter.enabled = true;
+    p.filter.steep = true;
+    p.filter.cutoff = 180.0f;
+    p.filter.resonance = 0.55f;
+    p.filter.envelopeAmount = 0.6f;
+    p.filter.keyTrack = 0.5f;
+    p.filter.envelope = EnvelopeShape::adsr(0.04f, 0.35f, 0.2f, 0.1f);
+    p.effects.delay.enabled = true;
+    p.effects.delay.sync = DelaySync::DottedEighth;
+    p.effects.delay.pingPong = true;
+    p.effects.delay.mix = 0.2f;
     return p;
 }
 
@@ -166,6 +198,11 @@ std::vector<Demo> demos() {
           {1.0, 0.2, 39, 1.0f}, {1.25, 0.2, 39, 0.6f}, {1.5, 0.2, 41, 0.9f}, {1.75, 0.4, 43, 1.0f},
           {2.25, 0.2, 34, 1.0f}, {2.5, 0.2, 46, 0.8f}, {2.75, 0.2, 34, 0.7f}, {3.0, 0.8, 36, 1.0f}},
          4.5},
+        {"growl", "Bass through wavefolder + resonant filter sweep + ping-pong delay", growl,
+         {{0.0, 0.2, 36, 1.0f}, {0.25, 0.2, 36, 0.6f}, {0.5, 0.2, 48, 0.9f}, {0.75, 0.2, 36, 0.7f},
+          {1.0, 0.2, 39, 1.0f}, {1.25, 0.2, 39, 0.6f}, {1.5, 0.2, 41, 0.9f}, {1.75, 0.4, 43, 1.0f},
+          {2.25, 0.2, 34, 1.0f}, {2.5, 0.2, 46, 0.8f}, {2.75, 0.2, 34, 0.7f}, {3.0, 0.8, 36, 1.0f}},
+         5.0},
         {"feedback", "Self-feedback on one operator: sine becomes saw-like", feedbackLead,
          {{0.0, 0.4, 60, 1.0f}, {0.5, 0.4, 63, 1.0f}, {1.0, 0.4, 67, 1.0f}, {1.5, 0.9, 70, 1.0f},
           {2.5, 1.2, 72, 1.0f}},

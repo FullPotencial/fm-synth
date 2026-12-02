@@ -3,6 +3,7 @@
 #include "fmsynth/Envelope.h"
 #include "fmsynth/Operator.h"
 #include "fmsynth/Patch.h"
+#include "fmsynth/VoiceFx.h"
 
 #include <array>
 #include <cstdint>
@@ -18,6 +19,18 @@ struct VoiceFrame {
     std::array<float, kNumOperators> outRight{};
     std::array<std::array<float, kNumOperators>, kNumOperators> modulation{};
     std::uint8_t carrierMask = 0; // operators whose Out is above 0
+
+    // Voice chain, after the operators.
+    float driveGain = 1.0f;     // linear input gain of the drive
+    float driveMix = 0.0f;      // 0 = dry
+    float cutoffOctaves = 0.0f; // log2 of the filter cutoff in Hz
+    float resonance = 0.0f;
+    float outputGain = 0.0f;    // volume and headroom, applied last
+    bool driveEnabled = false;
+    bool filterEnabled = false;
+    bool filterSteep = false;
+    DriveType driveType = DriveType::SoftClip;
+    FilterMode filterMode = FilterMode::LowPass;
 };
 
 // One note: six operators, each with its own envelope, wired by the matrix.
@@ -61,6 +74,13 @@ private:
     float velocityGain = 1.0f;
     // Per-operator gain from key scaling and velocity, fixed at note on.
     std::array<float, kNumOperators> noteGain{};
+
+    Envelope filterEnvelope;
+    std::array<SvfFilter, 2> filterLeft{}; // two stages for 24 dB/oct
+    std::array<SvfFilter, 2> filterRight{};
+    float filterKeyOctaves = 0.0f;  // key tracking offset, fixed at note on
+    float filterEnvOctaves = 0.0f;  // envelope depth in octaves
+    float internalRate = 48000.0f;
     bool active = false;
     bool keyDown = false;
     bool sustained = false; // held by the pedal after the key went up

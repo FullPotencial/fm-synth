@@ -48,6 +48,11 @@ void FMSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         rightBuffer.resize(static_cast<size_t>(numSamples));
     }
 
+    if (auto* head = getPlayHead())
+        if (auto position = head->getPosition())
+            if (auto bpm = position->getBpm())
+                synth.setTempo(*bpm);
+
     bindings.readInto(patch, isNonRealtime());
     synth.setPatch(patch);
 

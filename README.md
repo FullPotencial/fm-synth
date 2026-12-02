@@ -4,7 +4,7 @@ An FM-focused synth plugin (VST3 / AU / Standalone), built with JUCE.
 
 סינט FM: מנוע של 6 אופרטורי Phase Modulation עם מטריצה מלאה, ושרשרת עיבוד מודרנית אחריו.
 
-Status: early development (milestone 4 of the v1 spec: key scaling, velocity and oversampling, with a generic JUCE editor).
+Status: early development (milestone 5 of the v1 spec: the voice chain and effects, with a generic JUCE editor).
 
 ## What works now
 
@@ -15,6 +15,8 @@ Status: early development (milestone 4 of the v1 spec: key scaling, velocity and
 - 1–32 voices, voice stealing (oldest released, then quietest), sustain pedal, pitch bend.
 - Per-operator key scaling (breakpoint, left/right depth and curve), rate scaling, velocity to level and to attack.
 - Oversampling 1x/2x/4x/8x (default 2x live, 4x when the host renders), with polyphase halfband IIR decimation.
+- Per voice: Drive (soft clip or wavefolder) and a zero-delay-feedback SVF filter (LP/BP/HP/Notch, 12 or 24 dB) with its own envelope and key tracking. Both off by default.
+- Global effects in fixed order: Chorus, Delay (free or tempo-synced, ping-pong), Reverb (8-line FDN), 3-band EQ. All off by default.
 - Click-free parameter changes (10 ms smoothing on levels, Out, pan and the matrix).
 
 ## Layout

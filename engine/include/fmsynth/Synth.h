@@ -18,7 +18,8 @@ class Synth {
 public:
     static constexpr int kMaxVoices = 32;
 
-    void prepare(double sampleRate) noexcept;
+    // Allocates the effect delay lines: call off the audio thread.
+    void prepare(double sampleRate);
 
     // Copies the patch. Levels, Out, pan and matrix cells glide to their new
     // values over a few milliseconds; pitch, waveforms and envelope shapes
@@ -30,6 +31,8 @@ public:
     void noteOn(int midiNote, float velocity) noexcept;
     void noteOff(int midiNote) noexcept;
     void setSustainPedal(bool down) noexcept;
+    // Host tempo, for tempo-synced delay times.
+    void setTempo(double bpm) noexcept;
     // -1..1, scaled by the patch's pitch bend range.
     void setPitchBend(float amount) noexcept;
     void allNotesOff() noexcept; // release everything
@@ -56,6 +59,8 @@ private:
 
     std::array<Voice, kMaxVoices> voices{};
     Oversampler oversampler;
+    Effects effects;
+    double tempo = 120.0;
     std::array<float, kChunk * Oversampler::kMaxFactor> bufferLeft{};
     std::array<float, kChunk * Oversampler::kMaxFactor> bufferRight{};
     Patch patch{};
