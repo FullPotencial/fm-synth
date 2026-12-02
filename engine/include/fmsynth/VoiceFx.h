@@ -23,6 +23,8 @@ public:
     void setCoefficients(float cutoffHz, float resonance, float sampleRate) noexcept;
     float process(float x, FilterMode mode) noexcept;
 
+    float getDamping() const noexcept { return k; } // 1/Q; band-pass peak gain is 1/k
+
     // Exposed for the 24 dB mode, where two filters share one coefficient set.
     void copyCoefficients(const SvfFilter& other) noexcept {
         a1 = other.a1;

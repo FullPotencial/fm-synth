@@ -73,6 +73,9 @@ private:
     std::atomic<float>* unisonDetune = nullptr;
     std::atomic<float>* unisonSpread = nullptr;
     std::atomic<float>* drivePosition = nullptr;
+    std::atomic<float>* filterType = nullptr;
+    std::atomic<float>* filterFm = nullptr;
+    std::atomic<float>* filterFmSource = nullptr;
 
     // Drive, filter and effects. kChainIds lists their parameter IDs in the
     // same order as the Chain enum.

@@ -48,7 +48,8 @@ enum class ModDest : int {
     DriveMix,          // +-1
     Volume,            // +-24 dB
     WarpAmountFirst = 61, // 6: +-1 warp amount
-    Count = 67
+    FilterFm = 67,        // +-1 filter FM amount
+    Count = 68
 };
 
 inline constexpr int kNumModDests = static_cast<int>(ModDest::Count);

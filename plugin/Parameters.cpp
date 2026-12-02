@@ -69,6 +69,9 @@ void addVoiceChainAndEffects(juce::AudioProcessorValueTreeState::ParameterLayout
     addFloat(*filter, "filter_decay", "Filter Decay", 0.0f, 30.0f, 0.0001f, 0.5f, "s", 0.5f);
     addFloat(*filter, "filter_sustain", "Filter Sustain", 0.0f, 100.0f, 0.1f, 0.0f, "%");
     addFloat(*filter, "filter_release", "Filter Release", 0.0f, 30.0f, 0.0001f, 0.3f, "s", 0.5f);
+    addChoice(*filter, "filter_type", "Filter Type", StringArray{"SVF", "Ladder", "Diode", "Comb", "Formant"}, 0);
+    addFloat(*filter, "filter_fm", "Filter FM", 0.0f, 100.0f, 0.1f, 0.0f, "%");
+    addChoice(*filter, "filter_fm_src", "Filter FM Source", StringArray{"A", "B", "C", "D", "E", "F"}, 0);
     layout.add(std::move(filter));
 
     auto chorus = std::make_unique<juce::AudioProcessorParameterGroup>("chorus", "Chorus", " | ");
@@ -365,6 +368,9 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
     unisonDetune = get(s, "unison_detune");
     unisonSpread = get(s, "unison_spread");
     drivePosition = get(s, "drive_position");
+    filterType = get(s, "filter_type");
+    filterFm = get(s, "filter_fm");
+    filterFmSource = get(s, "filter_fm_src");
     for (size_t i = 0; i < chain.size(); ++i)
         chain[i] = get(s, kChainIds[i]);
     for (int n = 1; n <= 3; ++n) {
@@ -507,6 +513,10 @@ void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
     f.resonance = v(FilterRes) / 100.0f;
     f.keyTrack = v(FilterKeytrack) / 100.0f;
     f.envelopeAmount = v(FilterEnv) / 100.0f;
+    f.type = static_cast<fmsynth::FilterType>(
+        juce::jlimit(0, fmsynth::kNumFilterTypes - 1, juce::roundToInt(filterType->load())));
+    f.fmAmount = filterFm->load() / 100.0f;
+    f.fmSource = juce::jlimit(0, fmsynth::kNumOperators - 1, juce::roundToInt(filterFmSource->load()));
     f.envelope = fmsynth::EnvelopeShape::adsr(v(FilterAttack), v(FilterDecay), v(FilterSustain) / 100.0f,
                                               v(FilterRelease));
 

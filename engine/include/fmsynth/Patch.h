@@ -2,6 +2,7 @@
 
 #include "fmsynth/Effects.h"
 #include "fmsynth/Envelope.h"
+#include "fmsynth/Filters.h"
 #include "fmsynth/Modulation.h"
 #include "fmsynth/Operator.h"
 #include "fmsynth/VoiceFx.h"
@@ -97,6 +98,7 @@ struct DriveParams {
 // Per-voice filter after the drive. Off by default: FM makes its own tone.
 struct FilterParams {
     bool enabled = false;
+    FilterType type = FilterType::Svf;
     FilterMode mode = FilterMode::LowPass;
     bool steep = false;        // false 12 dB/oct, true 24 dB/oct
     float cutoff = 2000.0f;    // Hz, 20..20000
@@ -104,7 +106,13 @@ struct FilterParams {
     float keyTrack = 0.0f;     // 0..1; 1 = cutoff follows the keyboard exactly (from C3)
     float envelopeAmount = 0.0f; // -1..1 = -6..+6 octaves at the envelope's peak
     EnvelopeShape envelope = EnvelopeShape::adsr(0.005f, 0.5f, 0.0f, 0.3f);
+    // Filter FM: an operator's output moves the cutoff at audio rate,
+    // +-4 octaves at amount 1 and the operator's full level.
+    float fmAmount = 0.0f; // 0..1
+    int fmSource = 0;      // operator index 0..5
 };
+
+inline constexpr float kFilterFmOctaves = 4.0f;
 
 inline constexpr float kFilterEnvelopeOctaves = 6.0f;
 inline constexpr float kMaxDriveDb = 36.0f;
