@@ -57,6 +57,10 @@ jobs:
           $PV --strictness-level 5 --skip-gui-tests --validate "$ARTEFACTS/VST3/FM Synth.vst3"
           mkdir -p ~/Library/Audio/Plug-Ins/Components
           cp -R "$ARTEFACTS/AU/FM Synth.component" ~/Library/Audio/Plug-Ins/Components/
+          # macOS only sees a new Audio Unit after its registrar rescans.
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          auval -a > /dev/null
+          auval -v aumu Fms1 Yaam
           $PV --strictness-level 5 --skip-gui-tests --validate ~/Library/Audio/Plug-Ins/Components/"FM Synth.component"
 
       - name: Collect plugins
