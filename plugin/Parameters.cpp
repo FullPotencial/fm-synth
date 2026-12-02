@@ -1,0 +1,205 @@
+#include "Parameters.h"
+
+#include "fmsynth/Algorithms.h"
+
+namespace params {
+
+namespace {
+
+constexpr int kVersion = 1;
+
+juce::String opId(int op, const char* name) { return "op" + juce::String(op) + "_" + name; }
+juce::String opName(int op, const char* name) { return "Op " + juce::String(op) + " " + name; }
+juce::String matrixId(int target, int source) {
+    return "mod_" + juce::String(source) + "_to_" + juce::String(target);
+}
+
+juce::NormalisableRange<float> secondsRange(float max) {
+    juce::NormalisableRange<float> r(0.0f, max, 0.0001f);
+    r.setSkewForCentre(0.5f);
+    return r;
+}
+
+std::atomic<float>* get(juce::AudioProcessorValueTreeState& s, const juce::String& id) {
+    auto* p = s.getRawParameterValue(id);
+    jassert(p != nullptr);
+    return p;
+}
+
+} // namespace
+
+juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout layout;
+
+    // Global
+    StringArray algorithms;
+    for (int i = 1; i <= fmsynth::kNumAlgorithms; ++i)
+        algorithms.add(String(i));
+    algorithms.add("Custom");
+    layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"algorithm", kVersion}, "Algorithm",
+                                                      algorithms, 0));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"feedback", kVersion}, "Feedback",
+                                                     NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"volume", kVersion}, "Volume",
+                                                     NormalisableRange<float>(-60.0f, 6.0f, 0.1f), 0.0f,
+                                                     AudioParameterFloatAttributes().withLabel("dB")));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"velocity_sens", kVersion},
+                                                     "Velocity Sensitivity",
+                                                     NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f,
+                                                     AudioParameterFloatAttributes().withLabel("%")));
+    layout.add(std::make_unique<AudioParameterInt>(ParameterID{"voices", kVersion}, "Voices", 1, 32, 16));
+    layout.add(std::make_unique<AudioParameterInt>(ParameterID{"bend_range", kVersion}, "Pitch Bend Range", 0,
+                                                   24, 2, AudioParameterIntAttributes().withLabel("st")));
+
+    StringArray waveforms{"Sine",        "Half Sine",   "Abs Sine",  "Quarter Sine", "Alt Sine",
+                          "Camel Sine",  "Square Sine", "Saw Sine",  "Noise"};
+    StringArray phaseModes{"Key Sync", "Free", "Random"};
+    StringArray coarseValues{"0.5"};
+    for (int i = 1; i <= 32; ++i)
+        coarseValues.add(String(i));
+
+    // Operators. Defaults make a simple two-operator tone in algorithm 1:
+    // operator 2 modulates operator 1, the rest are silent.
+    for (int op = 1; op <= fmsynth::kNumOperators; ++op) {
+        auto group = std::make_unique<AudioProcessorParameterGroup>("op" + String(op), "Operator " + String(op),
+                                                                    " | ");
+        const float defaultLevel = op == 1 ? 99.0f : (op == 2 ? 75.0f : 0.0f);
+        const bool carrier = op == 1;
+
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "coarse"), kVersion},
+                                                               opName(op, "Coarse"), coarseValues, 1));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "fine"), kVersion}, opName(op, "Fine"),
+            NormalisableRange<float>(0.0f, 99.9f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("%")));
+        group->addChild(std::make_unique<AudioParameterBool>(ParameterID{opId(op, "fixed"), kVersion},
+                                                             opName(op, "Fixed"), false));
+        NormalisableRange<float> hzRange(0.1f, 10000.0f, 0.01f);
+        hzRange.setSkewForCentre(440.0f);
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "fixed_hz"), kVersion},
+                                                              opName(op, "Fixed Freq"), hzRange, 440.0f,
+                                                              AudioParameterFloatAttributes().withLabel("Hz")));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "detune_cents"), kVersion}, opName(op, "Detune"),
+            NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("ct")));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "detune_hz"), kVersion}, opName(op, "Detune Hz"),
+            NormalisableRange<float>(-10.0f, 10.0f, 0.01f), 0.0f, AudioParameterFloatAttributes().withLabel("Hz")));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "level"), kVersion},
+                                                              opName(op, "Level"),
+                                                              NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+                                                              defaultLevel));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "out"), kVersion},
+                                                              opName(op, "Out (Custom)"),
+                                                              NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+                                                              carrier ? 100.0f : 0.0f));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "pan"), kVersion},
+                                                              opName(op, "Pan"),
+                                                              NormalisableRange<float>(-100.0f, 100.0f, 1.0f), 0.0f));
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "waveform"), kVersion},
+                                                               opName(op, "Waveform"), waveforms, 0));
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "phase_mode"), kVersion},
+                                                               opName(op, "Phase Mode"), phaseModes, 0));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "phase"), kVersion}, opName(op, "Phase"),
+            NormalisableRange<float>(0.0f, 360.0f, 1.0f), 0.0f, AudioParameterFloatAttributes().withLabel("deg")));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "attack"), kVersion},
+                                                              opName(op, "Attack"), secondsRange(30.0f), 0.005f,
+                                                              AudioParameterFloatAttributes().withLabel("s")));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "decay"), kVersion},
+                                                              opName(op, "Decay"), secondsRange(30.0f), 1.0f,
+                                                              AudioParameterFloatAttributes().withLabel("s")));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "sustain"), kVersion},
+                                                              opName(op, "Sustain"),
+                                                              NormalisableRange<float>(0.0f, 100.0f, 0.1f), 70.0f,
+                                                              AudioParameterFloatAttributes().withLabel("%")));
+        group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "release"), kVersion},
+                                                              opName(op, "Release"), secondsRange(30.0f), 0.3f,
+                                                              AudioParameterFloatAttributes().withLabel("s")));
+        layout.add(std::move(group));
+    }
+
+    // The matrix, used only when Algorithm is "Custom".
+    auto matrixGroup = std::make_unique<AudioProcessorParameterGroup>("matrix", "Matrix (Custom)", " | ");
+    for (int target = 1; target <= fmsynth::kNumOperators; ++target)
+        for (int source = 1; source <= fmsynth::kNumOperators; ++source) {
+            const String name = source == target ? "Op " + String(target) + " Feedback"
+                                                 : "Op " + String(source) + " > Op " + String(target);
+            matrixGroup->addChild(std::make_unique<AudioParameterFloat>(
+                ParameterID{matrixId(target, source), kVersion}, name, NormalisableRange<float>(0.0f, 100.0f, 0.1f),
+                0.0f));
+        }
+    layout.add(std::move(matrixGroup));
+    return layout;
+}
+
+Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
+    algorithm = get(s, "algorithm");
+    feedback = get(s, "feedback");
+    volume = get(s, "volume");
+    velocity = get(s, "velocity_sens");
+    voices = get(s, "voices");
+    bendRange = get(s, "bend_range");
+    for (int op = 1; op <= fmsynth::kNumOperators; ++op) {
+        auto& o = ops[static_cast<size_t>(op - 1)];
+        o.coarse = get(s, opId(op, "coarse"));
+        o.fine = get(s, opId(op, "fine"));
+        o.fixed = get(s, opId(op, "fixed"));
+        o.fixedHz = get(s, opId(op, "fixed_hz"));
+        o.detuneCents = get(s, opId(op, "detune_cents"));
+        o.detuneHz = get(s, opId(op, "detune_hz"));
+        o.level = get(s, opId(op, "level"));
+        o.out = get(s, opId(op, "out"));
+        o.pan = get(s, opId(op, "pan"));
+        o.waveform = get(s, opId(op, "waveform"));
+        o.phaseMode = get(s, opId(op, "phase_mode"));
+        o.phase = get(s, opId(op, "phase"));
+        o.attack = get(s, opId(op, "attack"));
+        o.decay = get(s, opId(op, "decay"));
+        o.sustain = get(s, opId(op, "sustain"));
+        o.release = get(s, opId(op, "release"));
+        for (int source = 1; source <= fmsynth::kNumOperators; ++source)
+            matrix[static_cast<size_t>(op - 1)][static_cast<size_t>(source - 1)] = get(s, matrixId(op, source));
+    }
+}
+
+void Bindings::readInto(fmsynth::Patch& patch) const {
+    for (size_t i = 0; i < ops.size(); ++i) {
+        const auto& o = ops[i];
+        auto& p = patch.ops[i];
+        const int coarseIndex = juce::roundToInt(o.coarse->load());
+        p.coarse = coarseIndex == 0 ? 0.5f : static_cast<float>(coarseIndex);
+        p.fine = o.fine->load() / 100.0f;
+        p.fixed = o.fixed->load() >= 0.5f;
+        p.fixedHz = o.fixedHz->load();
+        p.detuneCents = o.detuneCents->load();
+        p.detuneHz = o.detuneHz->load();
+        p.level = o.level->load();
+        p.out = o.out->load();
+        p.pan = o.pan->load() / 100.0f;
+        p.waveform = static_cast<fmsynth::Waveform>(
+            juce::jlimit(0, fmsynth::kNumWaveforms - 1, juce::roundToInt(o.waveform->load())));
+        p.phaseMode = static_cast<fmsynth::PhaseMode>(juce::jlimit(0, 2, juce::roundToInt(o.phaseMode->load())));
+        p.phase = o.phase->load() / 360.0f;
+        p.envelope = fmsynth::EnvelopeShape::adsr(o.attack->load(), o.decay->load(), o.sustain->load() / 100.0f,
+                                                  o.release->load());
+    }
+
+    const int alg = juce::roundToInt(algorithm->load());
+    if (alg == kCustomAlgorithm) {
+        for (size_t i = 0; i < matrix.size(); ++i)
+            for (size_t j = 0; j < matrix[i].size(); ++j)
+                patch.matrix[i][j] = matrix[i][j]->load() / 100.0f;
+    } else {
+        // Fills the matrix and every Out; the per-operator Out knobs only
+        // matter in Custom.
+        fmsynth::applyAlgorithm(patch, alg + 1, feedback->load() / 100.0f);
+    }
+
+    patch.volume = juce::Decibels::decibelsToGain(volume->load(), -60.0f);
+    patch.velocitySensitivity = velocity->load() / 100.0f;
+    patch.maxVoices = juce::roundToInt(voices->load());
+    patch.pitchBendRange = bendRange->load();
+}
+
+} // namespace params

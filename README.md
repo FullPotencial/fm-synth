@@ -4,7 +4,16 @@ An FM-focused synth plugin (VST3 / AU / Standalone), built with JUCE.
 
 סינט FM: מנוע של 6 אופרטורי Phase Modulation עם מטריצה מלאה, ושרשרת עיבוד מודרנית אחריו.
 
-Status: early development. See the v1 spec for the plan.
+Status: early development (milestone 3 of the v1 spec: the full engine with a generic JUCE editor).
+
+## What works now
+
+- 6 operators per voice, 9 waveforms, coarse/fine ratio or fixed frequency, detune in cents and Hz, pan.
+- A 6×6 modulation matrix with self-feedback on the diagonal (DX7-style two-sample averaging) and cross-feedback loops.
+- The 32 DX7 algorithms, or "Custom" to set the matrix by hand.
+- A multi-stage envelope per operator (up to 8 points, sustain point, loop, curves). The plugin exposes it as ADSR for now.
+- 1–32 voices, voice stealing (oldest released, then quietest), sustain pedal, pitch bend.
+- Click-free parameter changes (10 ms smoothing on levels, Out, pan and the matrix).
 
 ## Layout
 
@@ -13,7 +22,7 @@ Status: early development. See the v1 spec for the plan.
 | `engine/` | The sound engine. Plain C++20, no JUCE dependency. |
 | `plugin/` | The JUCE plugin wrapper (parameters, MIDI, state). |
 | `tests/` | Unit tests (Catch2). |
-| `tools/` | `fmsynth_render`: renders a note to a WAV file from the command line. |
+| `tools/` | `fmsynth_render`: renders a demo phrase to a WAV file (`fmsynth_render --list`, then `fmsynth_render bell bell.wav`). |
 
 ## Build
 
