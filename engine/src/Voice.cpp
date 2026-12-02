@@ -29,6 +29,8 @@ void Voice::prepare(double newSampleRate) noexcept {
         op.setSampleRate(sampleRate);
     for (auto& env : envelopes)
         env.setSampleRate(sampleRate);
+    filterEnvelope.setSampleRate(sampleRate);
+    internalRate = static_cast<float>(sampleRate);
     dcCoeff = static_cast<float>(1.0 - 2.0 * std::numbers::pi * kDcCutoffHz / sampleRate);
     kill();
 }
@@ -36,6 +38,8 @@ void Voice::prepare(double newSampleRate) noexcept {
 void Voice::setEnvelopes(const Patch& patch) noexcept {
     for (int i = 0; i < kNumOperators; ++i)
         envelopes[static_cast<size_t>(i)].setShape(patch.ops[static_cast<size_t>(i)].envelope);
+    filterEnvelope.setShape(patch.filter.envelope);
+    filterEnvOctaves = std::clamp(patch.filter.envelopeAmount, -1.0f, 1.0f) * kFilterEnvelopeOctaves;
 }
 
 void Voice::updatePitch(const Patch& patch, double pitchBendSemitones) noexcept {
@@ -89,7 +93,13 @@ void Voice::start(int midiNote, float velocity, const Patch& patch, double pitch
         // retriggered voice glides instead of jumping to zero.
         envelopes[static_cast<size_t>(i)].gateOn();
     }
+    filterKeyOctaves = std::clamp(patch.filter.keyTrack, 0.0f, 1.0f) * static_cast<float>(midiNote - 60) / 12.0f;
+    filterEnvelope.gateOn();
     if (!wasActive) {
+        for (auto& f : filterLeft)
+            f.reset();
+        for (auto& f : filterRight)
+            f.reset();
         current.fill(0.0f);
         previous.fill(0.0f);
         previous2.fill(0.0f);
@@ -105,6 +115,7 @@ void Voice::release(std::uint64_t order) noexcept {
     releaseOrder = order;
     for (auto& env : envelopes)
         env.gateOff();
+    filterEnvelope.gateOff();
 }
 
 void Voice::holdForSustain() noexcept {
@@ -117,6 +128,7 @@ void Voice::holdForSustain() noexcept {
 void Voice::kill() noexcept {
     for (auto& env : envelopes)
         env.reset();
+    filterEnvelope.reset();
     active = false;
     keyDown = false;
     sustained = false;
@@ -171,8 +183,30 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
     }
     loudness = level;
 
-    l *= velocityGain;
-    r *= velocityGain;
+    // Voice chain: Drive -> Filter -> Amp.
+    if (frame.driveEnabled) {
+        const float wet = frame.driveMix;
+        l += wet * (applyDrive(frame.driveType, l, frame.driveGain) - l);
+        r += wet * (applyDrive(frame.driveType, r, frame.driveGain) - r);
+    }
+    const float filterEnv = filterEnvelope.process();
+    if (frame.filterEnabled) {
+        const float octaves = frame.cutoffOctaves + filterKeyOctaves + filterEnvOctaves * filterEnv;
+        const float cutoff = std::exp2(std::clamp(octaves, 4.0f, 15.0f)); // 16 Hz .. 32 kHz
+        filterLeft[0].setCoefficients(cutoff, frame.resonance, internalRate);
+        filterRight[0].copyCoefficients(filterLeft[0]);
+        l = filterLeft[0].process(l, frame.filterMode);
+        r = filterRight[0].process(r, frame.filterMode);
+        if (frame.filterSteep) {
+            filterLeft[1].copyCoefficients(filterLeft[0]);
+            filterRight[1].copyCoefficients(filterLeft[0]);
+            l = filterLeft[1].process(l, frame.filterMode);
+            r = filterRight[1].process(r, frame.filterMode);
+        }
+    }
+
+    l *= velocityGain * frame.outputGain;
+    r *= velocityGain * frame.outputGain;
     // DC blocker: some waveforms and strong feedback push the signal off zero.
     dcOutL = l - dcInL + dcCoeff * dcOutL;
     dcInL = l;

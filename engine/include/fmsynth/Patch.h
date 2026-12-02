@@ -1,7 +1,9 @@
 #pragma once
 
+#include "fmsynth/Effects.h"
 #include "fmsynth/Envelope.h"
 #include "fmsynth/Operator.h"
+#include "fmsynth/VoiceFx.h"
 
 #include <array>
 
@@ -64,6 +66,29 @@ struct OperatorParams {
     float velocityToAttack = 0.0f;
 };
 
+// Per-voice waveshaper after the operators.
+struct DriveParams {
+    bool enabled = false;
+    DriveType type = DriveType::SoftClip;
+    float amount = 0.3f; // 0..1, input gain 0..+36 dB
+    float mix = 1.0f;    // 0..1
+};
+
+// Per-voice filter after the drive. Off by default: FM makes its own tone.
+struct FilterParams {
+    bool enabled = false;
+    FilterMode mode = FilterMode::LowPass;
+    bool steep = false;        // false 12 dB/oct, true 24 dB/oct
+    float cutoff = 2000.0f;    // Hz, 20..20000
+    float resonance = 0.0f;    // 0..1
+    float keyTrack = 0.0f;     // 0..1; 1 = cutoff follows the keyboard exactly (from C3)
+    float envelopeAmount = 0.0f; // -1..1 = -6..+6 octaves at the envelope's peak
+    EnvelopeShape envelope = EnvelopeShape::adsr(0.005f, 0.5f, 0.0f, 0.3f);
+};
+
+inline constexpr float kFilterEnvelopeOctaves = 6.0f;
+inline constexpr float kMaxDriveDb = 36.0f;
+
 struct Patch {
     std::array<OperatorParams, kNumOperators> ops{};
 
@@ -71,6 +96,10 @@ struct Patch {
     // The diagonal is self-feedback. Operators are indexed from 0 here and
     // numbered from 1 in the UI.
     std::array<std::array<float, kNumOperators>, kNumOperators> matrix{};
+
+    DriveParams drive{};
+    FilterParams filter{};
+    EffectsParams effects{};
 
     float volume = 1.0f;              // linear output gain
     float velocitySensitivity = 1.0f; // 0..1

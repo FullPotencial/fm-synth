@@ -1,10 +1,12 @@
 add_executable(fmsynth_tests
     AlgorithmTests.cpp
+    EffectsTests.cpp
     EnvelopeTests.cpp
     OperatorTests.cpp
     OversamplerTests.cpp
     ScalingTests.cpp
-    SynthTests.cpp)
+    SynthTests.cpp
+    VoiceFxTests.cpp)
 target_link_libraries(fmsynth_tests PRIVATE fmsynth_engine Catch2::Catch2WithMain)
 
 include(Catch)

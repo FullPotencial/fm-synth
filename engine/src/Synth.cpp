@@ -15,8 +15,9 @@ double Synth::noteToHz(int midiNote) noexcept {
     return 440.0 * std::pow(2.0, (midiNote - 69) / 12.0);
 }
 
-void Synth::prepare(double newSampleRate) noexcept {
+void Synth::prepare(double newSampleRate) {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
+    effects.prepare(sampleRate); // the next setPatch() sets its parameters
     sustainDown = false;
     pitchBend = 0.0f;
     configureRate(patch.oversampling);
@@ -42,6 +43,7 @@ void Synth::setPatch(const Patch& newPatch) noexcept {
         configureRate(patch.oversampling);
     outputSilent = true;
     computeTargets();
+    effects.setParams(patch.effects, tempo);
     for (auto& v : voices) {
         if (!v.isActive())
             continue;
@@ -56,7 +58,7 @@ void Synth::computeTargets() noexcept {
         const auto ui = static_cast<size_t>(i);
         const auto& op = patch.ops[ui];
         target.levelGain[ui] = levelToGain(op.level);
-        const float out = levelToGain(op.out) * patch.volume * kHeadroom;
+        const float out = levelToGain(op.out);
         // Equal-power pan.
         const double angle = (std::clamp(op.pan, -1.0f, 1.0f) + 1.0) * std::numbers::pi * 0.25;
         target.outLeft[ui] = out * static_cast<float>(std::cos(angle) * std::numbers::sqrt2);
@@ -69,7 +71,26 @@ void Synth::computeTargets() noexcept {
             target.modulation[ui][uj] = amount * (i == j ? kMaxFeedback : kMaxModulationIndex);
         }
     }
+    const auto& drive = patch.drive;
+    const auto& filter = patch.filter;
+    target.driveEnabled = drive.enabled;
+    target.driveType = drive.type;
+    target.driveGain = std::pow(10.0f, std::clamp(drive.amount, 0.0f, 1.0f) * kMaxDriveDb / 20.0f);
+    target.driveMix = std::clamp(drive.mix, 0.0f, 1.0f);
+    target.filterEnabled = filter.enabled;
+    target.filterMode = filter.mode;
+    target.filterSteep = filter.steep;
+    target.cutoffOctaves = std::log2(std::clamp(filter.cutoff, 20.0f, 20000.0f));
+    target.resonance = std::clamp(filter.resonance, 0.0f, 1.0f);
+    target.outputGain = patch.volume * kHeadroom;
+
+    // Switches apply at once; only the continuous values glide.
     frame.carrierMask = target.carrierMask;
+    frame.driveEnabled = target.driveEnabled;
+    frame.driveType = target.driveType;
+    frame.filterEnabled = target.filterEnabled;
+    frame.filterMode = target.filterMode;
+    frame.filterSteep = target.filterSteep;
     if (snapNext) {
         frame = target;
         snapNext = false;
@@ -89,6 +110,11 @@ void Synth::smoothStep() noexcept {
         for (size_t j = 0; j < static_cast<size_t>(kNumOperators); ++j)
             glide(frame.modulation[i][j], target.modulation[i][j]);
     }
+    glide(frame.driveGain, target.driveGain);
+    glide(frame.driveMix, target.driveMix);
+    glide(frame.cutoffOctaves, target.cutoffOctaves);
+    glide(frame.resonance, target.resonance);
+    glide(frame.outputGain, target.outputGain);
 }
 
 Voice& Synth::allocateVoice(int midiNote) noexcept {
@@ -156,6 +182,13 @@ void Synth::setSustainPedal(bool down) noexcept {
                 v.release(++eventCounter);
 }
 
+void Synth::setTempo(double bpm) noexcept {
+    if (bpm > 0.0 && bpm != tempo) {
+        tempo = bpm;
+        effects.setParams(patch.effects, tempo);
+    }
+}
+
 void Synth::setPitchBend(float amount) noexcept {
     pitchBend = std::clamp(amount, -1.0f, 1.0f);
     for (auto& v : voices)
@@ -172,6 +205,7 @@ void Synth::allNotesOff() noexcept {
 
 void Synth::allSoundOff() noexcept {
     sustainDown = false;
+    effects.reset();
     for (auto& v : voices)
         v.kill();
 }
@@ -209,6 +243,7 @@ void Synth::process(float* left, float* right, int numSamples) noexcept {
         if (outputSilent && getActiveVoiceCount() == 0)
             oversampler.reset();
     }
+    effects.process(left, right, numSamples);
 }
 
 int Synth::getActiveVoiceCount() const noexcept {

@@ -26,6 +26,88 @@ std::atomic<float>* get(juce::AudioProcessorValueTreeState& s, const juce::Strin
     return p;
 }
 
+
+void addFloat(juce::AudioProcessorParameterGroup& g, const juce::String& id, const juce::String& name, float min,
+              float max, float step, float def, const juce::String& label = {}, float centre = 0.0f) {
+    juce::NormalisableRange<float> range(min, max, step);
+    if (centre > 0.0f)
+        range.setSkewForCentre(centre);
+    g.addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{id, kVersion}, name, range, def,
+                                                           juce::AudioParameterFloatAttributes().withLabel(label)));
+}
+
+void addBool(juce::AudioProcessorParameterGroup& g, const juce::String& id, const juce::String& name, bool def) {
+    g.addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{id, kVersion}, name, def));
+}
+
+void addChoice(juce::AudioProcessorParameterGroup& g, const juce::String& id, const juce::String& name,
+               const juce::StringArray& choices, int def) {
+    g.addChild(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{id, kVersion}, name, choices, def));
+}
+
+void addVoiceChainAndEffects(juce::AudioProcessorValueTreeState::ParameterLayout& layout) {
+    using juce::String;
+    using juce::StringArray;
+
+    auto drive = std::make_unique<juce::AudioProcessorParameterGroup>("drive", "Drive", " | ");
+    addBool(*drive, "drive_on", "Drive On", false);
+    addChoice(*drive, "drive_type", "Drive Type", StringArray{"Soft Clip", "Wavefolder"}, 0);
+    addFloat(*drive, "drive_amount", "Drive Amount", 0.0f, 100.0f, 0.1f, 30.0f);
+    addFloat(*drive, "drive_mix", "Drive Mix", 0.0f, 100.0f, 0.1f, 100.0f, "%");
+    layout.add(std::move(drive));
+
+    auto filter = std::make_unique<juce::AudioProcessorParameterGroup>("filter", "Filter", " | ");
+    addBool(*filter, "filter_on", "Filter On", false);
+    addChoice(*filter, "filter_mode", "Filter Mode", StringArray{"Low Pass", "Band Pass", "High Pass", "Notch"}, 0);
+    addChoice(*filter, "filter_slope", "Filter Slope", StringArray{"12 dB", "24 dB"}, 0);
+    addFloat(*filter, "filter_cutoff", "Filter Cutoff", 20.0f, 20000.0f, 0.1f, 2000.0f, "Hz", 1000.0f);
+    addFloat(*filter, "filter_res", "Filter Resonance", 0.0f, 100.0f, 0.1f, 0.0f);
+    addFloat(*filter, "filter_keytrack", "Filter Key Track", 0.0f, 100.0f, 0.1f, 0.0f, "%");
+    addFloat(*filter, "filter_env", "Filter Env Amount", -100.0f, 100.0f, 0.1f, 0.0f);
+    addFloat(*filter, "filter_attack", "Filter Attack", 0.0f, 30.0f, 0.0001f, 0.005f, "s", 0.5f);
+    addFloat(*filter, "filter_decay", "Filter Decay", 0.0f, 30.0f, 0.0001f, 0.5f, "s", 0.5f);
+    addFloat(*filter, "filter_sustain", "Filter Sustain", 0.0f, 100.0f, 0.1f, 0.0f, "%");
+    addFloat(*filter, "filter_release", "Filter Release", 0.0f, 30.0f, 0.0001f, 0.3f, "s", 0.5f);
+    layout.add(std::move(filter));
+
+    auto chorus = std::make_unique<juce::AudioProcessorParameterGroup>("chorus", "Chorus", " | ");
+    addBool(*chorus, "chorus_on", "Chorus On", false);
+    addFloat(*chorus, "chorus_rate", "Chorus Rate", 0.05f, 5.0f, 0.01f, 0.6f, "Hz", 0.8f);
+    addFloat(*chorus, "chorus_depth", "Chorus Depth", 0.0f, 100.0f, 0.1f, 50.0f, "%");
+    addFloat(*chorus, "chorus_mix", "Chorus Mix", 0.0f, 100.0f, 0.1f, 50.0f, "%");
+    layout.add(std::move(chorus));
+
+    auto delay = std::make_unique<juce::AudioProcessorParameterGroup>("delay", "Delay", " | ");
+    addBool(*delay, "delay_on", "Delay On", false);
+    addFloat(*delay, "delay_time", "Delay Time", 1.0f, 2000.0f, 0.1f, 375.0f, "ms", 300.0f);
+    addChoice(*delay, "delay_sync", "Delay Sync",
+              StringArray{"Off", "1/16", "1/8", "1/8 dotted", "1/4", "1/4 dotted", "1/2", "1 bar"}, 0);
+    addFloat(*delay, "delay_feedback", "Delay Feedback", 0.0f, 95.0f, 0.1f, 35.0f, "%");
+    addBool(*delay, "delay_pingpong", "Delay Ping-Pong", false);
+    addFloat(*delay, "delay_damping", "Delay Damping", 500.0f, 20000.0f, 1.0f, 6000.0f, "Hz", 4000.0f);
+    addFloat(*delay, "delay_mix", "Delay Mix", 0.0f, 100.0f, 0.1f, 25.0f, "%");
+    layout.add(std::move(delay));
+
+    auto reverb = std::make_unique<juce::AudioProcessorParameterGroup>("reverb", "Reverb", " | ");
+    addBool(*reverb, "reverb_on", "Reverb On", false);
+    addFloat(*reverb, "reverb_size", "Reverb Size", 0.0f, 100.0f, 0.1f, 50.0f, "%");
+    addFloat(*reverb, "reverb_decay", "Reverb Decay", 0.1f, 20.0f, 0.01f, 2.0f, "s", 2.0f);
+    addFloat(*reverb, "reverb_damping", "Reverb Damping", 0.0f, 100.0f, 0.1f, 50.0f, "%");
+    addFloat(*reverb, "reverb_predelay", "Reverb Pre-delay", 0.0f, 200.0f, 0.1f, 10.0f, "ms");
+    addFloat(*reverb, "reverb_mix", "Reverb Mix", 0.0f, 100.0f, 0.1f, 25.0f, "%");
+    layout.add(std::move(reverb));
+
+    auto eq = std::make_unique<juce::AudioProcessorParameterGroup>("eq", "EQ", " | ");
+    addBool(*eq, "eq_on", "EQ On", false);
+    addFloat(*eq, "eq_low_freq", "EQ Low Freq", 20.0f, 1000.0f, 0.1f, 120.0f, "Hz", 150.0f);
+    addFloat(*eq, "eq_low_gain", "EQ Low Gain", -18.0f, 18.0f, 0.1f, 0.0f, "dB");
+    addFloat(*eq, "eq_mid_freq", "EQ Mid Freq", 100.0f, 10000.0f, 0.1f, 1000.0f, "Hz", 1000.0f);
+    addFloat(*eq, "eq_mid_gain", "EQ Mid Gain", -18.0f, 18.0f, 0.1f, 0.0f, "dB");
+    addFloat(*eq, "eq_mid_q", "EQ Mid Q", 0.1f, 10.0f, 0.01f, 0.7f, {}, 1.0f);
+    addFloat(*eq, "eq_high_freq", "EQ High Freq", 1000.0f, 20000.0f, 1.0f, 8000.0f, "Hz", 6000.0f);
+    addFloat(*eq, "eq_high_gain", "EQ High Gain", -18.0f, 18.0f, 0.1f, 0.0f, "dB");
+    layout.add(std::move(eq));
+}
 } // namespace
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
@@ -160,6 +242,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
                 0.0f));
         }
     layout.add(std::move(matrixGroup));
+    addVoiceChainAndEffects(layout);
     return layout;
 }
 
@@ -172,6 +255,8 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
     bendRange = get(s, "bend_range");
     oversampling = get(s, "oversampling");
     oversamplingRender = get(s, "oversampling_render");
+    for (size_t i = 0; i < chain.size(); ++i)
+        chain[i] = get(s, kChainIds[i]);
     for (int op = 1; op <= fmsynth::kNumOperators; ++op) {
         auto& o = ops[static_cast<size_t>(op - 1)];
         o.coarse = get(s, opId(op, "coarse"));
@@ -250,6 +335,57 @@ void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
     patch.pitchBendRange = bendRange->load();
     const int factorIndex = juce::jlimit(0, 3, juce::roundToInt((offline ? oversamplingRender : oversampling)->load()));
     patch.oversampling = 1 << factorIndex;
+
+    const auto v = [this](Chain c) { return chain[static_cast<size_t>(c)]->load(); };
+    const auto on = [&v](Chain c) { return v(c) >= 0.5f; };
+    const auto index = [&v](Chain c) { return juce::roundToInt(v(c)); };
+
+    auto& d = patch.drive;
+    d.enabled = on(DriveOn);
+    d.type = static_cast<fmsynth::DriveType>(juce::jlimit(0, 1, index(DriveType)));
+    d.amount = v(DriveAmount) / 100.0f;
+    d.mix = v(DriveMix) / 100.0f;
+
+    auto& f = patch.filter;
+    f.enabled = on(FilterOn);
+    f.mode = static_cast<fmsynth::FilterMode>(juce::jlimit(0, 3, index(FilterMode)));
+    f.steep = index(FilterSlope) == 1;
+    f.cutoff = v(FilterCutoff);
+    f.resonance = v(FilterRes) / 100.0f;
+    f.keyTrack = v(FilterKeytrack) / 100.0f;
+    f.envelopeAmount = v(FilterEnv) / 100.0f;
+    f.envelope = fmsynth::EnvelopeShape::adsr(v(FilterAttack), v(FilterDecay), v(FilterSustain) / 100.0f,
+                                              v(FilterRelease));
+
+    auto& fx = patch.effects;
+    fx.chorus.enabled = on(ChorusOn);
+    fx.chorus.rate = v(ChorusRate);
+    fx.chorus.depth = v(ChorusDepth) / 100.0f;
+    fx.chorus.mix = v(ChorusMix) / 100.0f;
+
+    fx.delay.enabled = on(DelayOn);
+    fx.delay.timeMs = v(DelayTime);
+    fx.delay.sync = static_cast<fmsynth::DelaySync>(juce::jlimit(0, 7, index(DelaySync)));
+    fx.delay.feedback = v(DelayFeedback) / 100.0f;
+    fx.delay.pingPong = on(DelayPingpong);
+    fx.delay.damping = v(DelayDamping);
+    fx.delay.mix = v(DelayMix) / 100.0f;
+
+    fx.reverb.enabled = on(ReverbOn);
+    fx.reverb.size = v(ReverbSize) / 100.0f;
+    fx.reverb.decay = v(ReverbDecay);
+    fx.reverb.damping = v(ReverbDamping) / 100.0f;
+    fx.reverb.preDelayMs = v(ReverbPredelay);
+    fx.reverb.mix = v(ReverbMix) / 100.0f;
+
+    fx.eq.enabled = on(EqOn);
+    fx.eq.lowFreq = v(EqLowFreq);
+    fx.eq.lowGainDb = v(EqLowGain);
+    fx.eq.midFreq = v(EqMidFreq);
+    fx.eq.midGainDb = v(EqMidGain);
+    fx.eq.midQ = v(EqMidQ);
+    fx.eq.highFreq = v(EqHighFreq);
+    fx.eq.highGainDb = v(EqHighGain);
 }
 
 } // namespace params
