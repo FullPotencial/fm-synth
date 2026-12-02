@@ -16,7 +16,12 @@ juce_add_plugin(FMSynthPlugin
 
 target_sources(FMSynthPlugin PRIVATE
     Parameters.cpp
-    PluginProcessor.cpp)
+    PluginEditor.cpp
+    PluginProcessor.cpp
+    ui/AlgorithmView.cpp
+    ui/Pages.cpp
+    ui/Theme.cpp
+    ui/Widgets.cpp)
 
 target_compile_definitions(FMSynthPlugin PUBLIC
     JUCE_WEB_BROWSER=0
