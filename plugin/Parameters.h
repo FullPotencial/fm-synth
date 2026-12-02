@@ -20,8 +20,9 @@ class Bindings {
 public:
     explicit Bindings(juce::AudioProcessorValueTreeState& state);
 
-    // Reads every parameter (cheap atomic loads) into `patch`.
-    void readInto(fmsynth::Patch& patch) const;
+    // Reads every parameter (cheap atomic loads) into `patch`. `offline` is
+    // true while the host renders/bounces, which uses its own oversampling.
+    void readInto(fmsynth::Patch& patch, bool offline) const;
 
 private:
     struct Operator {
@@ -41,6 +42,14 @@ private:
         std::atomic<float>* decay;
         std::atomic<float>* sustain;
         std::atomic<float>* release;
+        std::atomic<float>* keyBreak;
+        std::atomic<float>* keyLeftDepth;
+        std::atomic<float>* keyRightDepth;
+        std::atomic<float>* keyLeftCurve;
+        std::atomic<float>* keyRightCurve;
+        std::atomic<float>* rateScaling;
+        std::atomic<float>* velLevel;
+        std::atomic<float>* velAttack;
     };
 
     std::array<Operator, fmsynth::kNumOperators> ops{};
@@ -51,6 +60,8 @@ private:
     std::atomic<float>* velocity = nullptr;
     std::atomic<float>* voices = nullptr;
     std::atomic<float>* bendRange = nullptr;
+    std::atomic<float>* oversampling = nullptr;
+    std::atomic<float>* oversamplingRender = nullptr;
 };
 
 } // namespace params

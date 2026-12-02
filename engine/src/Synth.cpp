@@ -11,32 +11,36 @@ constexpr double kSmoothingSeconds = 0.01; // time constant of parameter glides
 constexpr float kHeadroom = 0.25f;         // leaves room for chords and several carriers
 } // namespace
 
-float levelToGain(float level) noexcept {
-    if (level <= 0.0f)
-        return 0.0f;
-    const float clamped = std::min(level, 100.0f);
-    return std::pow(10.0f, -(100.0f - clamped) * 0.75f / 20.0f);
-}
-
 double Synth::noteToHz(int midiNote) noexcept {
     return 440.0 * std::pow(2.0, (midiNote - 69) / 12.0);
 }
 
 void Synth::prepare(double newSampleRate) noexcept {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
-    smoothing = static_cast<float>(1.0 - std::exp(-1.0 / (kSmoothingSeconds * sampleRate)));
-    for (auto& v : voices)
-        v.prepare(sampleRate);
     sustainDown = false;
     pitchBend = 0.0f;
+    configureRate(patch.oversampling);
+    outputSilent = true;
     computeTargets();
     frame = target;
     snapNext = true; // the first patch after prepare() applies without a glide
 }
 
+void Synth::configureRate(int oversamplingFactor) noexcept {
+    oversampler.setFactor(oversamplingFactor);
+    const double internalRate = sampleRate * oversampler.getFactor();
+    smoothing = static_cast<float>(1.0 - std::exp(-1.0 / (kSmoothingSeconds * internalRate)));
+    for (auto& v : voices)
+        v.prepare(internalRate); // also silences the voice
+}
+
 void Synth::setPatch(const Patch& newPatch) noexcept {
     patch = newPatch;
     patch.maxVoices = std::clamp(patch.maxVoices, 1, kMaxVoices);
+    patch.oversampling = std::clamp(patch.oversampling, 1, Oversampler::kMaxFactor);
+    if (patch.oversampling != oversampler.getFactor())
+        configureRate(patch.oversampling);
+    outputSilent = true;
     computeTargets();
     for (auto& v : voices) {
         if (!v.isActive())
@@ -172,7 +176,7 @@ void Synth::allSoundOff() noexcept {
         v.kill();
 }
 
-void Synth::process(float* left, float* right, int numSamples) noexcept {
+void Synth::renderInternal(float* left, float* right, int numSamples) noexcept {
     for (int n = 0; n < numSamples; ++n) {
         smoothStep();
         float l = 0.0f;
@@ -181,6 +185,29 @@ void Synth::process(float* left, float* right, int numSamples) noexcept {
             v.render(frame, l, r);
         left[n] = l;
         right[n] = r;
+    }
+}
+
+void Synth::process(float* left, float* right, int numSamples) noexcept {
+    const int factor = oversampler.getFactor();
+    for (int pos = 0; pos < numSamples; pos += kChunk) {
+        const int chunk = std::min(kChunk, numSamples - pos);
+        if (outputSilent && getActiveVoiceCount() == 0) {
+            // Nothing playing and the filters have rung out: skip the work and
+            // output true zeros instead of an endless denormal tail.
+            std::fill(left + pos, left + pos + chunk, 0.0f);
+            std::fill(right + pos, right + pos + chunk, 0.0f);
+            continue;
+        }
+        renderInternal(bufferLeft.data(), bufferRight.data(), chunk * factor);
+        oversampler.downsample(bufferLeft.data(), bufferRight.data(), left + pos, right + pos, chunk);
+
+        float peak = 0.0f;
+        for (int i = pos; i < pos + chunk; ++i)
+            peak = std::max({peak, std::abs(left[i]), std::abs(right[i])});
+        outputSilent = peak < 1e-7f;
+        if (outputSilent && getActiveVoiceCount() == 0)
+            oversampler.reset();
     }
 }
 

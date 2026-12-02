@@ -43,6 +43,11 @@ void Envelope::setShape(const EnvelopeShape& newShape) noexcept {
     }
 }
 
+void Envelope::setTimeScale(float all, float first) noexcept {
+    timeScale = std::max(0.0f, all);
+    firstSegmentScale = std::max(0.0f, first);
+}
+
 void Envelope::reset() noexcept {
     stage = Stage::Idle;
     gate = false;
@@ -82,7 +87,8 @@ void Envelope::startSegment(int index) noexcept {
     startLevel = level;
     targetLevel = std::clamp(p.level, 0.0f, 1.0f);
 
-    const double length = std::max(0.0, static_cast<double>(p.time)) * sampleRate;
+    const double scale = static_cast<double>(timeScale) * (index == 0 ? firstSegmentScale : 1.0f);
+    const double length = std::max(0.0, static_cast<double>(p.time)) * scale * sampleRate;
     samplesLeft = static_cast<int>(std::lround(length));
     if (samplesLeft <= 0) {
         level = targetLevel;

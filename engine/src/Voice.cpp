@@ -1,5 +1,6 @@
 #include "fmsynth/Voice.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -69,6 +70,10 @@ void Voice::start(int midiNote, float velocity, const Patch& patch, double pitch
     for (int i = 0; i < kNumOperators; ++i) {
         const auto& p = patch.ops[static_cast<size_t>(i)];
         auto& op = ops[static_cast<size_t>(i)];
+        const float db = keyScalingDb(p, midiNote) + velocityLevelDb(p, velocity);
+        noteGain[static_cast<size_t>(i)] = std::pow(10.0f, db / 20.0f);
+        envelopes[static_cast<size_t>(i)].setTimeScale(rateScalingFactor(p, midiNote),
+                                                       velocityAttackFactor(p, velocity));
         op.setNoiseSeed(nextRandom(random));
         switch (p.phaseMode) {
         case PhaseMode::KeySync:
@@ -141,7 +146,9 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
                 pm += amount * (j > i ? current[uj] : previous[uj]);
         }
         const float env = envelopes[ui].process();
-        current[ui] = ops[ui].process(pm) * env * frame.levelGain[ui];
+        // Key scaling and velocity can push an operator up, but never past Level 100.
+        const float gain = std::min(frame.levelGain[ui] * noteGain[ui], 1.0f);
+        current[ui] = ops[ui].process(pm) * env * gain;
     }
 
     float l = 0.0f;
@@ -159,7 +166,7 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         anyRunning = anyRunning || running;
         if ((frame.carrierMask >> i) & 1u) {
             carrierRunning = carrierRunning || running;
-            level += envelopes[ui].getLevel() * frame.levelGain[ui];
+            level += envelopes[ui].getLevel() * frame.levelGain[ui] * noteGain[ui];
         }
     }
     loudness = level;

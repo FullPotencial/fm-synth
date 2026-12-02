@@ -15,6 +15,11 @@ enum class PhaseMode : int {
     Random,      // restart at a random point on every note
 };
 
+enum class KeyCurve : int {
+    Linear = 0,  // the same dB change for every octave
+    Exponential, // gentle near the breakpoint, steep far from it
+};
+
 struct OperatorParams {
     // Frequency = note * coarse * (1 + fine) * 2^(detuneCents / 1200) + detuneHz,
     // or fixedHz (+ the same detune) when `fixed` is on.
@@ -38,6 +43,25 @@ struct OperatorParams {
     float phase = 0.0f; // start point in cycles (0..1) for KeySync
 
     EnvelopeShape envelope = EnvelopeShape::adsr(0.005f, 1.0f, 0.7f, 0.3f);
+
+    // Key scaling: Level changes with distance from the breakpoint, separately
+    // below (left) and above (right) it. Depth is dB per octave; positive
+    // makes the operator louder (or brighter, on a modulator) further away.
+    int keyBreakpoint = 60; // MIDI note, C3 in Ableton's naming
+    float keyLeftDepth = 0.0f;  // -48..48 dB/octave
+    float keyRightDepth = 0.0f; // -48..48 dB/octave
+    KeyCurve keyLeftCurve = KeyCurve::Linear;
+    KeyCurve keyRightCurve = KeyCurve::Linear;
+    // 0..1. At 1, every octave above C3 halves the envelope times (and every
+    // octave below doubles them), like real strings and tines.
+    float rateScaling = 0.0f;
+
+    // -1..1. Positive: softer notes are quieter (a modulator gets darker),
+    // up to -40 dB at velocity 0. Negative turns it around.
+    float velocityToLevel = 0.0f;
+    // -1..1. Positive: harder notes get a faster first envelope segment, up
+    // to 4x faster at full velocity (and 4x slower at the softest).
+    float velocityToAttack = 0.0f;
 };
 
 struct Patch {
@@ -52,11 +76,22 @@ struct Patch {
     float velocitySensitivity = 1.0f; // 0..1
     float pitchBendRange = 2.0f;      // semitones
     int maxVoices = 16;               // 1..32
+    // Internal oversampling factor: 1, 2, 4 or 8. Operators, envelopes and
+    // smoothing run at sampleRate * oversampling; the output is filtered and
+    // decimated back down, which removes most of the aliasing heavy FM makes.
+    int oversampling = 2;
 };
 
 // Level/Out 0..100 to a linear gain. Logarithmic like the DX7 output level:
 // each step is 0.75 dB, so 100 = 1.0, 92 = 0.5, 0 = silence.
 float levelToGain(float level) noexcept;
+
+// Per-note Level offsets in dB, from key scaling and velocity.
+float keyScalingDb(const OperatorParams& op, int midiNote) noexcept;
+float velocityLevelDb(const OperatorParams& op, float velocity) noexcept;
+// Per-note envelope time multipliers.
+float rateScalingFactor(const OperatorParams& op, int midiNote) noexcept;
+float velocityAttackFactor(const OperatorParams& op, float velocity) noexcept;
 
 // Peak phase deviation, in radians, that a matrix cell of 1.0 gives when the
 // modulator plays at full level (Level 100). 4 pi, about the DX7's maximum.
