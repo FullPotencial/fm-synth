@@ -16,6 +16,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(FMSYNTH_BUILD_PLUGIN "Build the JUCE plugin" ON)
 option(FMSYNTH_BUILD_TESTS "Build the unit tests" ON)
 option(FMSYNTH_BUILD_TOOLS "Build the command-line tools" ON)
+# Link-time optimisation makes the plugin a little faster but multiplies
+# link time (badly so for a two-architecture macOS build). Off for day-to-day
+# and CI builds; turn on for release builds.
+option(FMSYNTH_LTO "Build the plugin with link-time optimisation" OFF)
 
 include(FetchContent)
 

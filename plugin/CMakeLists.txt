@@ -29,5 +29,8 @@ target_link_libraries(FMSynthPlugin
         juce::juce_audio_utils
     PUBLIC
         juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+if(FMSYNTH_LTO)
+    target_link_libraries(FMSynthPlugin PUBLIC juce::juce_recommended_lto_flags)
+endif()
