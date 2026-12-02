@@ -23,6 +23,15 @@ enum class KeyCurve : int {
     Exponential, // gentle near the breakpoint, steep far from it
 };
 
+// How an operator is warped by another one (its "source"), Serum style.
+enum class WarpMode : int {
+    Off = 0,
+    FM,   // phase modulation by the source (the source on itself = feedback)
+    Sync, // hard sync: restart when the source restarts; amount raises the
+          // operator's own pitch by up to 4 octaves for the classic sweep
+    Ring, // ring modulation: multiplied by the source, amount = dry/ring mix
+};
+
 struct OperatorParams {
     // Frequency = note * coarse * (1 + fine) * 2^(detuneCents / 1200) + detuneHz,
     // or fixedHz (+ the same detune) when `fixed` is on.
@@ -32,6 +41,13 @@ struct OperatorParams {
     float fixedHz = 440.0f;
     float detuneCents = 0.0f; // -100..100
     float detuneHz = 0.0f;    // -10..10
+    // Transpose in octaves and semitones, on top of coarse/fine (not for fixed).
+    int octave = 0;   // -4..4
+    int semitone = 0; // -12..12
+
+    WarpMode warp = WarpMode::Off;
+    int warpSource = 0;      // operator index 0..5
+    float warpAmount = 0.0f; // 0..1; FM: 1 = index 4 pi at the source's full level
 
     // 0..100 on a logarithmic curve (see levelToGain). On a carrier this is
     // loudness; on a modulator it sets the modulation index.

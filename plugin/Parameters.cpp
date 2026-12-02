@@ -187,7 +187,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         algorithms.add(String(i));
     algorithms.add("Custom");
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"algorithm", kVersion}, "Algorithm",
-                                                      algorithms, 0));
+                                                      algorithms, kCustomAlgorithm)); // Custom: the OSC page's model
     layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"feedback", kVersion}, "Feedback",
                                                      NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"volume", kVersion}, "Volume",
@@ -237,7 +237,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
     for (int op = 1; op <= fmsynth::kNumOperators; ++op) {
         auto group = std::make_unique<AudioProcessorParameterGroup>("op" + String(op), "Operator " + String(op),
                                                                     " | ");
-        const float defaultLevel = op == 1 ? 99.0f : (op == 2 ? 75.0f : 0.0f);
+        // A audible, B a full-level source ready to modulate it.
+        const float defaultLevel = op == 1 ? 99.0f : (op == 2 ? 100.0f : 0.0f);
         const bool carrier = op == 1;
 
         group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "coarse"), kVersion},
@@ -313,6 +314,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         group->addChild(std::make_unique<AudioParameterFloat>(
             ParameterID{opId(op, "vel_attack"), kVersion}, opName(op, "Velocity > Attack"),
             NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("%")));
+        // Serum-style pitch and warp (the OSC page).
+        group->addChild(std::make_unique<AudioParameterInt>(ParameterID{opId(op, "octave"), kVersion},
+                                                            opName(op, "Octave"), -4, 4, 0));
+        group->addChild(std::make_unique<AudioParameterInt>(ParameterID{opId(op, "semi"), kVersion},
+                                                            opName(op, "Semitone"), -12, 12, 0,
+                                                            AudioParameterIntAttributes().withLabel("st")));
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "warp"), kVersion},
+                                                               opName(op, "Warp"),
+                                                               StringArray{"Off", "FM", "Sync", "Ring"},
+                                                               op == 1 ? 1 : 0));
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "warp_src"), kVersion},
+                                                               opName(op, "Warp Source"),
+                                                               StringArray{"A", "B", "C", "D", "E", "F"},
+                                                               op == 1 ? 1 : 0));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "warp_amount"), kVersion}, opName(op, "Warp Amount"),
+            NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("%")));
         layout.add(std::move(group));
     }
 
@@ -402,6 +420,11 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
         o.rateScaling = get(s, opId(op, "rate_scaling"));
         o.velLevel = get(s, opId(op, "vel_level"));
         o.velAttack = get(s, opId(op, "vel_attack"));
+        o.octave = get(s, opId(op, "octave"));
+        o.semi = get(s, opId(op, "semi"));
+        o.warp = get(s, opId(op, "warp"));
+        o.warpSource = get(s, opId(op, "warp_src"));
+        o.warpAmount = get(s, opId(op, "warp_amount"));
         for (int source = 1; source <= fmsynth::kNumOperators; ++source)
             matrix[static_cast<size_t>(op - 1)][static_cast<size_t>(source - 1)] = get(s, matrixId(op, source));
     }
@@ -435,6 +458,11 @@ void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
         p.rateScaling = o.rateScaling->load() / 100.0f;
         p.velocityToLevel = o.velLevel->load() / 100.0f;
         p.velocityToAttack = o.velAttack->load() / 100.0f;
+        p.octave = juce::roundToInt(o.octave->load());
+        p.semitone = juce::roundToInt(o.semi->load());
+        p.warp = static_cast<fmsynth::WarpMode>(juce::jlimit(0, 3, juce::roundToInt(o.warp->load())));
+        p.warpSource = juce::jlimit(0, fmsynth::kNumOperators - 1, juce::roundToInt(o.warpSource->load()));
+        p.warpAmount = o.warpAmount->load() / 100.0f;
     }
 
     const int alg = juce::roundToInt(algorithm->load());

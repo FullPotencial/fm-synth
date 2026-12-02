@@ -18,6 +18,8 @@ target_sources(FMSynthPlugin PRIVATE
     Parameters.cpp
     PluginEditor.cpp
     PluginProcessor.cpp
+    ui/OscPage.cpp
+    ui/Scope.cpp
     ui/AlgorithmView.cpp
     ui/Pages.cpp
     ui/Theme.cpp
@@ -32,6 +34,7 @@ target_link_libraries(FMSynthPlugin
     PRIVATE
         fmsynth_engine
         juce::juce_audio_utils
+        juce::juce_dsp
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)

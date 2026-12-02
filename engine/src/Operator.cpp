@@ -83,7 +83,9 @@ float Operator::shape(Waveform w, double angle) noexcept {
 
 float Operator::process(float phaseModulation) noexcept {
     const double angle = static_cast<double>(phase) * kPhaseToRadians + phaseModulation;
+    const std::uint32_t before = phase;
     phase += increment; // wraps naturally at 2^32
+    wrapped = phase < before;
     if (waveform == Waveform::Sine)
         return static_cast<float>(std::sin(angle));
     if (waveform == Waveform::Noise)

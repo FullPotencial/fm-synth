@@ -34,6 +34,12 @@ struct VoiceFrame {
     DriveType driveType = DriveType::SoftClip;
     FilterMode filterMode = FilterMode::LowPass;
 
+    // Warp (per operator): mode, source operator, amount 0..1 (smoothed).
+    std::array<WarpMode, kNumOperators> warpMode{};
+    std::array<std::uint8_t, kNumOperators> warpSource{};
+    std::array<float, kNumOperators> warpAmount{};
+    bool anySync = false;
+
     // Unsmoothed bases that modulation needs to recompute from.
     std::array<float, kNumOperators> pan{};     // -1..1
     std::array<float, kNumOperators> outGain{}; // linear
@@ -117,6 +123,10 @@ private:
     std::array<float, kNumOperators> current{}; // this sample's outputs
     std::array<float, kNumOperators> previous{};
     std::array<float, kNumOperators> previous2{};
+    std::array<bool, kNumOperators> wrappedNow{};  // hard sync: cycle restarted this sample
+    std::array<bool, kNumOperators> wrappedPrev{};
+    std::array<float, kNumOperators> syncRatio{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    void updateSyncRatios(const VoiceFrame& frame) noexcept;
 
     double sampleRate = 48000.0;
     int note = -1;

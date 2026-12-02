@@ -87,6 +87,15 @@ void Synth::computeTargets() noexcept {
             target.modulation[ui][uj] = amount * (i == j ? kMaxFeedback : kMaxModulationIndex);
         }
     }
+    target.anySync = false;
+    for (int i = 0; i < kNumOperators; ++i) {
+        const auto ui = static_cast<size_t>(i);
+        const auto& op = patch.ops[ui];
+        target.warpMode[ui] = op.warp;
+        target.warpSource[ui] = static_cast<std::uint8_t>(std::clamp(op.warpSource, 0, kNumOperators - 1));
+        target.warpAmount[ui] = std::clamp(op.warpAmount, 0.0f, 1.0f);
+        target.anySync = target.anySync || op.warp == WarpMode::Sync;
+    }
     const auto& drive = patch.drive;
     const auto& filter = patch.filter;
     target.driveEnabled = drive.enabled;
@@ -128,6 +137,9 @@ void Synth::computeTargets() noexcept {
 
     // Switches apply at once; only the continuous values glide.
     frame.carrierMask = target.carrierMask;
+    frame.warpMode = target.warpMode;
+    frame.warpSource = target.warpSource;
+    frame.anySync = target.anySync;
     frame.driveEnabled = target.driveEnabled;
     frame.drivePostFilter = target.drivePostFilter;
     frame.driveType = target.driveType;
@@ -161,6 +173,7 @@ void Synth::smoothStep() noexcept {
         glide(frame.outRight[i], target.outRight[i]);
         for (size_t j = 0; j < static_cast<size_t>(kNumOperators); ++j)
             glide(frame.modulation[i][j], target.modulation[i][j]);
+        glide(frame.warpAmount[i], target.warpAmount[i]);
     }
     glide(frame.driveGain, target.driveGain);
     glide(frame.driveMix, target.driveMix);

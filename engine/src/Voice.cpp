@@ -58,11 +58,13 @@ void Voice::updatePitch(const Patch& patch, double pitchBendSemitones) noexcept 
     for (int i = 0; i < kNumOperators; ++i) {
         const auto& p = patch.ops[static_cast<size_t>(i)];
         double hz = p.fixed ? static_cast<double>(p.fixedHz)
-                            : base * p.coarse * (1.0 + static_cast<double>(p.fine));
+                            : base * p.coarse * (1.0 + static_cast<double>(p.fine)) *
+                                  std::exp2(p.octave + p.semitone / 12.0);
         hz = hz * std::pow(2.0, p.detuneCents / 1200.0) + p.detuneHz;
         baseHz[static_cast<size_t>(i)] = hz;
         ops[static_cast<size_t>(i)].setFrequency(hz * std::exp2(appliedPitchSemitones / 12.0f) *
-                                                 appliedRatio[static_cast<size_t>(i)]);
+                                                 appliedRatio[static_cast<size_t>(i)] *
+                                                 syncRatio[static_cast<size_t>(i)]);
         ops[static_cast<size_t>(i)].setWaveform(p.waveform);
     }
 }
@@ -86,6 +88,13 @@ void Voice::start(int midiNote, float velocity, const Patch& patch, double pitch
     mod.fill(0.0f);
     hasMod = false;
     controlCounter = 0;
+    for (int i = 0; i < kNumOperators; ++i) {
+        const auto& op = patch.ops[static_cast<size_t>(i)];
+        syncRatio[static_cast<size_t>(i)] =
+            op.warp == WarpMode::Sync ? std::exp2(4.0f * std::clamp(op.warpAmount, 0.0f, 1.0f)) : 1.0f;
+    }
+    wrappedNow.fill(false);
+    wrappedPrev.fill(false);
     channel = context.channel;
     mpeBend = context.mpeBend;
     pressure = context.mpePressure;
@@ -256,7 +265,26 @@ void Voice::applyPitchModulation() noexcept {
         return;
     const double pitchMult = std::exp2(static_cast<double>(semis) / 12.0);
     for (size_t i = 0; i < ops.size(); ++i)
-        ops[i].setFrequency(baseHz[i] * pitchMult * appliedRatio[i]);
+        ops[i].setFrequency(baseHz[i] * pitchMult * appliedRatio[i] * syncRatio[i]);
+}
+
+void Voice::updateSyncRatios(const VoiceFrame& frame) noexcept {
+    bool changed = false;
+    for (int i = 0; i < kNumOperators; ++i) {
+        const auto ui = static_cast<size_t>(i);
+        float ratio = 1.0f;
+        if (frame.warpMode[ui] == WarpMode::Sync) {
+            const float m = hasMod ? mod[static_cast<size_t>(warpAmountDest(i))] : 0.0f;
+            ratio = std::exp2(4.0f * std::clamp(frame.warpAmount[ui] + m, 0.0f, 1.0f));
+        }
+        changed = changed || ratio != syncRatio[ui];
+        syncRatio[ui] = ratio;
+    }
+    if (changed) {
+        const double pitchMult = std::exp2(static_cast<double>(appliedPitchSemitones) / 12.0);
+        for (size_t i = 0; i < ops.size(); ++i)
+            ops[i].setFrequency(baseHz[i] * pitchMult * appliedRatio[i] * syncRatio[i]);
+    }
 }
 
 void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept {
@@ -280,6 +308,8 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         }
         if (hasMod || mpeMode || appliedPitchSemitones != 0.0f || glideOffset != 0.0f)
             applyPitchModulation();
+        if (frame.anySync)
+            updateSyncRatios(frame);
     }
 
     // Operators run from 6 down to 1. An operator that is modulated by one
@@ -306,6 +336,29 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
             else
                 pm += amount * (j > i ? current[uj] : previous[uj]);
         }
+        // Warp from the source operator (Serum-style FM / Sync / Ring).
+        const WarpMode warp = frame.warpMode[ui];
+        float warpAmount = 0.0f;
+        int src = 0;
+        float srcOut = 0.0f;
+        if (warp != WarpMode::Off) {
+            src = frame.warpSource[ui];
+            const auto us = static_cast<size_t>(src);
+            warpAmount = frame.warpAmount[ui];
+            if (hasMod)
+                warpAmount = std::clamp(warpAmount + mod[static_cast<size_t>(warpAmountDest(i))], 0.0f, 1.0f);
+            srcOut = src > i ? current[us] : previous[us];
+            if (warp == WarpMode::FM && warpAmount > 0.0f) {
+                if (src == i)
+                    pm += warpAmount * kMaxFeedback * 0.5f * (previous[ui] + previous2[ui]);
+                else
+                    pm += warpAmount * kMaxModulationIndex * srcOut;
+            } else if (warp == WarpMode::Sync && src < i && wrappedPrev[us]) {
+                // The source restarted between the last sample and this one
+                // and has not advanced yet: both phases are "now".
+                ops[ui].syncTo(ops[us]);
+            }
+        }
         const float env = envelopes[ui].process();
         // Key scaling and velocity can push an operator up, but never past Level 100.
         float gain = frame.levelGain[ui] * noteGain[ui];
@@ -315,8 +368,17 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
                 gain *= std::pow(10.0f, m * 3.75f);
         }
         gain = std::min(gain, 1.0f);
-        current[ui] = ops[ui].process(pm) * env * gain;
+        float out = ops[ui].process(pm);
+        wrappedNow[ui] = ops[ui].didWrap();
+        // A source that ran first this sample has already advanced to the
+        // next sample, as this operator now has.
+        if (warp == WarpMode::Sync && src > i && wrappedNow[static_cast<size_t>(src)])
+            ops[ui].syncTo(ops[static_cast<size_t>(src)]);
+        if (warp == WarpMode::Ring && src != i)
+            out *= 1.0f - warpAmount + warpAmount * srcOut;
+        current[ui] = out * env * gain;
     }
+    wrappedPrev = wrappedNow;
 
     float l = 0.0f;
     float r = 0.0f;

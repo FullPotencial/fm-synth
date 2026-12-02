@@ -47,13 +47,15 @@ enum class ModDest : int {
     DriveAmount,       // +-1
     DriveMix,          // +-1
     Volume,            // +-24 dB
-    Count
+    WarpAmountFirst = 61, // 6: +-1 warp amount
+    Count = 67
 };
 
 inline constexpr int kNumModDests = static_cast<int>(ModDest::Count);
 inline constexpr ModDest opLevelDest(int op) noexcept { return static_cast<ModDest>(2 + op); }
 inline constexpr ModDest opRatioDest(int op) noexcept { return static_cast<ModDest>(8 + op); }
 inline constexpr ModDest opPanDest(int op) noexcept { return static_cast<ModDest>(14 + op); }
+inline constexpr ModDest warpAmountDest(int op) noexcept { return static_cast<ModDest>(61 + op); }
 inline constexpr ModDest matrixDest(int target, int source) noexcept {
     return static_cast<ModDest>(20 + target * 6 + source);
 }

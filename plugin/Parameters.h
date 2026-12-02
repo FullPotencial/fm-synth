@@ -50,6 +50,11 @@ private:
         std::atomic<float>* rateScaling;
         std::atomic<float>* velLevel;
         std::atomic<float>* velAttack;
+        std::atomic<float>* octave;
+        std::atomic<float>* semi;
+        std::atomic<float>* warp;
+        std::atomic<float>* warpSource;
+        std::atomic<float>* warpAmount;
     };
 
     std::array<Operator, fmsynth::kNumOperators> ops{};
