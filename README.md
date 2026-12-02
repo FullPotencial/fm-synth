@@ -18,6 +18,7 @@ Status: early development (milestone 5 of the v1 spec: the voice chain and effec
 - Per voice: Drive (soft clip or wavefolder) and a filter with its own envelope and key tracking. Both off by default. Filter models: SVF (12 or 24 dB), Ladder (24 dB transistor ladder with saturating feedback), Diode (18 dB acid-style diode ladder), Comb (tuned to the cutoff, metallic) and Formant (vowels A-E-I-O-U swept by the cutoff), each with LP/BP/HP/Notch.
 - Filter FM: any operator can modulate the cutoff at audio rate (up to 4 octaves), also a modulation destination.
 - Filter page: pick the model, see the real response curve, and drag the dot to set cutoff and resonance.
+- FM Explore page: pick the oscillator you hear and the one that FMs it, then drag on the pad: left/right is the modulator's pitch ratio (snaps to harmonic ratios, Shift for the metallic ones in between), up/down is the FM depth. Two dice roll a musical or a metallic starting point.
 - Global effects in fixed order: Chorus, Delay (free or tempo-synced, ping-pong), Reverb (8-line FDN), 3-band EQ. All off by default.
 - Click-free parameter changes (10 ms smoothing on levels, Out, pan and the matrix).
 - Voice modes Poly, Mono and Legato with last-note priority and glide on overlapping notes (303-style slide), unison up to 8 voices with detune and stereo spread, and Drive before or after the filter (after = the acid order). A sounding voice that restarts fades its old output out over 2 ms, so fast rolling basslines do not click.

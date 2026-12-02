@@ -20,6 +20,7 @@ target_sources(FMSynthPlugin PRIVATE
     PluginProcessor.cpp
     ui/OscPage.cpp
     ui/FilterPage.cpp
+    ui/ExplorePage.cpp
     ui/Scope.cpp
     ui/AlgorithmView.cpp
     ui/Pages.cpp
