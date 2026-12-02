@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include "ui/OscPage.h"
 #include "ui/Pages.h"
 
 #include <array>
@@ -21,12 +22,13 @@ private:
 
     ui::Theme theme;
     FMSynthProcessor& processor;
-    std::array<juce::TextButton, 4> tabs;
+    std::array<juce::TextButton, 5> tabs;
+    ui::OscPage osc;
     ui::OperatorsPage operators;
     ui::MatrixPage matrix;
     ui::ModulationPage modulation;
     ui::EffectsPage effects;
-    std::array<juce::Component*, 4> pages{};
+    std::array<juce::Component*, 5> pages{};
     std::vector<std::unique_ptr<ui::Knob>> headerKnobs;
     juce::TooltipWindow tooltips{this, 600};
     int page = 0;

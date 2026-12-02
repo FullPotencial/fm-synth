@@ -6,16 +6,16 @@ constexpr int kHeaderHeight = 92;
 } // namespace
 
 FMSynthEditor::FMSynthEditor(FMSynthProcessor& p)
-    : AudioProcessorEditor(p), processor(p), operators(p.getState()), matrix(p.getState()),
+    : AudioProcessorEditor(p), processor(p), osc(p.getState(), p.getScopeBuffer()), operators(p.getState()), matrix(p.getState()),
       modulation(p.getState()), effects(p.getState()) {
     setLookAndFeel(&theme);
     auto& state = p.getState();
 
-    pages = {&operators, &matrix, &modulation, &effects};
-    const char* names[] = {"Operators", "Matrix", "Modulation", "Effects"};
-    const juce::Colour accents[] = {ui::colours::operators, ui::colours::matrix, ui::colours::modulation,
-                                    ui::colours::effects};
-    for (int i = 0; i < 4; ++i) {
+    pages = {&osc, &operators, &matrix, &modulation, &effects};
+    const char* names[] = {"OSC", "Operators", "Matrix", "Modulation", "Effects"};
+    const juce::Colour accents[] = {ui::colours::operators, ui::colours::operators, ui::colours::matrix,
+                                    ui::colours::modulation, ui::colours::effects};
+    for (int i = 0; i < 5; ++i) {
         auto& tab = tabs[static_cast<size_t>(i)];
         tab.setButtonText(names[i]);
         tab.setClickingTogglesState(false);
@@ -40,7 +40,8 @@ FMSynthEditor::FMSynthEditor(FMSynthProcessor& p)
     int start = state.state.getProperty(kPageProperty, 0);
     if (const auto env = juce::SystemStats::getEnvironmentVariable("FMSYNTH_UI_PAGE", {}); env.isNotEmpty())
         start = env.getIntValue();
-    showPage(juce::jlimit(0, 3, start));
+    osc.getScope().setSampleRate(p.getSampleRate());
+    showPage(juce::jlimit(0, 4, start));
     setSize(kWidth, kHeight);
 }
 
@@ -75,9 +76,9 @@ void FMSynthEditor::paint(juce::Graphics& g) {
 void FMSynthEditor::resized() {
     auto header = getLocalBounds().removeFromTop(kHeaderHeight);
     header.removeFromLeft(210);
-    auto tabArea = header.removeFromLeft(470).withSizeKeepingCentre(470, 38);
+    auto tabArea = header.removeFromLeft(530).withSizeKeepingCentre(530, 38);
     for (auto& tab : tabs)
-        tab.setBounds(tabArea.removeFromLeft(114).reduced(2, 0));
+        tab.setBounds(tabArea.removeFromLeft(106).reduced(2, 0));
 
     header.removeFromRight(12);
     for (auto it = headerKnobs.rbegin(); it != headerKnobs.rend(); ++it) {

@@ -50,6 +50,11 @@ private:
         std::atomic<float>* rateScaling;
         std::atomic<float>* velLevel;
         std::atomic<float>* velAttack;
+        std::atomic<float>* octave;
+        std::atomic<float>* semi;
+        std::atomic<float>* warp;
+        std::atomic<float>* warpSource;
+        std::atomic<float>* warpAmount;
     };
 
     std::array<Operator, fmsynth::kNumOperators> ops{};
@@ -62,6 +67,12 @@ private:
     std::atomic<float>* bendRange = nullptr;
     std::atomic<float>* oversampling = nullptr;
     std::atomic<float>* oversamplingRender = nullptr;
+    std::atomic<float>* voiceMode = nullptr;
+    std::atomic<float>* glideTime = nullptr;
+    std::atomic<float>* unisonVoices = nullptr;
+    std::atomic<float>* unisonDetune = nullptr;
+    std::atomic<float>* unisonSpread = nullptr;
+    std::atomic<float>* drivePosition = nullptr;
 
     // Drive, filter and effects. kChainIds lists their parameter IDs in the
     // same order as the Chain enum.

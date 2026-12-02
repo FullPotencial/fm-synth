@@ -62,6 +62,8 @@ void modDestName(ModDest d, char* out, int size) noexcept {
         std::snprintf(out, n, "Drive Mix");
     else if (d == ModDest::Volume)
         std::snprintf(out, n, "Volume");
+    else if (v >= static_cast<int>(ModDest::WarpAmountFirst) && v < static_cast<int>(ModDest::Count))
+        std::snprintf(out, n, "Op %d Warp", v - 61 + 1);
     else
         std::snprintf(out, n, "?");
 }

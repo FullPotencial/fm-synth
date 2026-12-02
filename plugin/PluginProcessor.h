@@ -4,6 +4,7 @@
 
 #include "Parameters.h"
 #include "fmsynth/Synth.h"
+#include "ui/Scope.h"
 
 class FMSynthProcessor final : public juce::AudioProcessor {
 public:
@@ -25,6 +26,7 @@ public:
     double getTailLengthSeconds() const override { return 20.0; } // reverb and delay
 
     juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
+    const ui::ScopeBuffer& getScopeBuffer() const noexcept { return scopeBuffer; }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -44,6 +46,7 @@ private:
     fmsynth::Patch patch;
     fmsynth::Synth synth;
     std::vector<float> leftBuffer, rightBuffer;
+    ui::ScopeBuffer scopeBuffer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FMSynthProcessor)
 };

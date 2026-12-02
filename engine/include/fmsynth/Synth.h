@@ -55,7 +55,15 @@ public:
     static double noteToHz(int midiNote) noexcept;
 
 private:
-    Voice& allocateVoice(int midiNote) noexcept;
+    Voice& allocateVoice(int midiNote, std::uint64_t order) noexcept;
+    NoteContext makeContext(int channel) const noexcept;
+    // Unison offsets for voice `index` of a stack of `count`.
+    void unisonPosition(int index, int count, NoteContext& context) const noexcept;
+    void monoNoteOn(int midiNote, float velocity, int channel) noexcept;
+    void monoNoteOff(int midiNote, int channel) noexcept;
+    void startMono(int midiNote, float velocity, int channel, bool glide) noexcept;
+    std::uint32_t nextSeed() noexcept;
+    bool isMono() const noexcept { return patch.voiceMode != VoiceMode::Poly; }
     void computeTargets() noexcept;
     void smoothStep() noexcept;
     void configureRate(int oversamplingFactor) noexcept;
@@ -81,6 +89,19 @@ private:
     float pitchBend = 0.0f;
     std::uint64_t eventCounter = 0;
     std::uint32_t randomState = 0x12345678u;
+
+    // Mono/Legato: the keys held down, oldest first. The newest one sounds;
+    // releasing it falls back to the one before (last-note priority).
+    struct HeldNote {
+        int note;
+        float velocity;
+        int channel;
+    };
+    static constexpr int kMaxHeld = 16;
+    std::array<HeldNote, kMaxHeld> held{};
+    int numHeld = 0;
+    int monoNote = -1;     // note the mono voices are playing, -1 = none
+    int monoUnison = 1;    // voices in the mono stack when it started
 
     // Modulation
     std::array<Lfo, 3> lfos{}; // 1 and 2 free-run for non-retriggered voices; 3 is global

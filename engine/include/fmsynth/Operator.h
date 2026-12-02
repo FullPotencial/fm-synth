@@ -42,6 +42,15 @@ public:
     // Returns wave(phase + phaseModulation) and advances one sample.
     // phaseModulation is in radians.
     float process(float phaseModulation) noexcept;
+    // True when the last process() call completed a cycle (hard sync).
+    bool didWrap() const noexcept { return wrapped; }
+    // Hard sync with sub-sample accuracy: sets this operator's phase to where
+    // it would be had it restarted exactly when `master` did. Call when the
+    // master's phase and this one's refer to the same moment.
+    void syncTo(const Operator& master) noexcept {
+        if (master.increment != 0)
+            phase = static_cast<std::uint32_t>(static_cast<double>(master.phase) / master.increment * increment);
+    }
 
     // Waveform shape at an angle in radians (any value; wrapped internally).
     static float shape(Waveform w, double angle) noexcept;
@@ -56,6 +65,7 @@ private:
     std::uint32_t increment = 0;
     std::uint32_t noiseState = 0x9E3779B9u;
     Waveform waveform = Waveform::Sine;
+    bool wrapped = false;
 };
 
 } // namespace fmsynth

@@ -75,6 +75,7 @@ void FMSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         handleMidi(metadata.getMessage());
     }
     render(position, numSamples - position);
+    scopeBuffer.push(leftBuffer.data(), rightBuffer.data(), numSamples);
 
     if (buffer.getNumChannels() == 1) {
         auto* out = buffer.getWritePointer(0);

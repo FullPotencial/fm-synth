@@ -23,6 +23,10 @@ option(FMSYNTH_LTO "Build the plugin with link-time optimisation" OFF)
 
 include(FetchContent)
 
+if(FMSYNTH_BUILD_TESTS)
+    enable_testing()
+endif()
+
 # The sound engine: plain C++, no JUCE dependency.
 add_subdirectory(engine)
 
@@ -40,7 +44,6 @@ if(FMSYNTH_BUILD_TOOLS)
 endif()
 
 if(FMSYNTH_BUILD_TESTS)
-    enable_testing()
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
         GIT_TAG v3.9.1

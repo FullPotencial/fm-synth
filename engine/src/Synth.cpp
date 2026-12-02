@@ -8,7 +8,7 @@ namespace fmsynth {
 
 namespace {
 constexpr double kSmoothingSeconds = 0.01; // time constant of parameter glides
-constexpr float kHeadroom = 0.25f;         // leaves room for chords and several carriers
+constexpr float kHeadroom = 0.5f;          // -6 dB: leaves room for chords and several carriers
 } // namespace
 
 double Synth::noteToHz(int midiNote) noexcept {
@@ -42,9 +42,19 @@ void Synth::configureRate(int oversamplingFactor) noexcept {
 }
 
 void Synth::setPatch(const Patch& newPatch) noexcept {
+    const VoiceMode oldMode = patch.voiceMode;
     patch = newPatch;
     patch.maxVoices = std::clamp(patch.maxVoices, 1, kMaxVoices);
     patch.oversampling = std::clamp(patch.oversampling, 1, Oversampler::kMaxFactor);
+    patch.unisonVoices = std::clamp(patch.unisonVoices, 1, kMaxUnison);
+    if (patch.voiceMode != oldMode) {
+        // Switching between poly and mono: let what sounds ring out, start clean.
+        for (auto& v : voices)
+            if (v.isActive() && v.isKeyDown())
+                v.release(++eventCounter);
+        numHeld = 0;
+        monoNote = -1;
+    }
     if (patch.oversampling != oversampler.getFactor())
         configureRate(patch.oversampling);
     outputSilent = true;
@@ -77,9 +87,19 @@ void Synth::computeTargets() noexcept {
             target.modulation[ui][uj] = amount * (i == j ? kMaxFeedback : kMaxModulationIndex);
         }
     }
+    target.anySync = false;
+    for (int i = 0; i < kNumOperators; ++i) {
+        const auto ui = static_cast<size_t>(i);
+        const auto& op = patch.ops[ui];
+        target.warpMode[ui] = op.warp;
+        target.warpSource[ui] = static_cast<std::uint8_t>(std::clamp(op.warpSource, 0, kNumOperators - 1));
+        target.warpAmount[ui] = std::clamp(op.warpAmount, 0.0f, 1.0f);
+        target.anySync = target.anySync || op.warp == WarpMode::Sync;
+    }
     const auto& drive = patch.drive;
     const auto& filter = patch.filter;
     target.driveEnabled = drive.enabled;
+    target.drivePostFilter = drive.postFilter;
     target.driveType = drive.type;
     target.driveGain = std::pow(10.0f, std::clamp(drive.amount, 0.0f, 1.0f) * kMaxDriveDb / 20.0f);
     target.driveMix = std::clamp(drive.mix, 0.0f, 1.0f);
@@ -117,7 +137,11 @@ void Synth::computeTargets() noexcept {
 
     // Switches apply at once; only the continuous values glide.
     frame.carrierMask = target.carrierMask;
+    frame.warpMode = target.warpMode;
+    frame.warpSource = target.warpSource;
+    frame.anySync = target.anySync;
     frame.driveEnabled = target.driveEnabled;
+    frame.drivePostFilter = target.drivePostFilter;
     frame.driveType = target.driveType;
     frame.filterEnabled = target.filterEnabled;
     frame.filterMode = target.filterMode;
@@ -149,6 +173,7 @@ void Synth::smoothStep() noexcept {
         glide(frame.outRight[i], target.outRight[i]);
         for (size_t j = 0; j < static_cast<size_t>(kNumOperators); ++j)
             glide(frame.modulation[i][j], target.modulation[i][j]);
+        glide(frame.warpAmount[i], target.warpAmount[i]);
     }
     glide(frame.driveGain, target.driveGain);
     glide(frame.driveMix, target.driveMix);
@@ -163,13 +188,15 @@ void Synth::smoothStep() noexcept {
     glide(frame.pitchBend, target.pitchBend);
 }
 
-Voice& Synth::allocateVoice(int midiNote) noexcept {
+Voice& Synth::allocateVoice(int midiNote, std::uint64_t order) noexcept {
     const int limit = patch.maxVoices;
+    // Voices already started for this note-on (unison) are never taken back.
+    const auto taken = [order](const Voice& v) { return v.isActive() && v.getStartOrder() == order; };
 
     // The same note still ringing out: reuse its voice, like a real instrument.
     for (int i = 0; i < limit; ++i) {
         auto& v = voices[static_cast<size_t>(i)];
-        if (v.isActive() && v.getNote() == midiNote && !v.isKeyDown())
+        if (v.isActive() && v.getNote() == midiNote && !v.isKeyDown() && !taken(v))
             return v;
     }
     for (int i = 0; i < limit; ++i)
@@ -180,7 +207,7 @@ Voice& Synth::allocateVoice(int midiNote) noexcept {
     Voice* best = nullptr;
     for (int i = 0; i < limit; ++i) {
         auto& v = voices[static_cast<size_t>(i)];
-        if (v.isKeyDown() || v.isSustained())
+        if (v.isKeyDown() || v.isSustained() || taken(v))
             continue;
         if (best == nullptr || v.getReleaseOrder() < best->getReleaseOrder())
             best = &v;
@@ -189,18 +216,22 @@ Voice& Synth::allocateVoice(int midiNote) noexcept {
         return *best;
     for (int i = 0; i < limit; ++i) {
         auto& v = voices[static_cast<size_t>(i)];
+        if (taken(v))
+            continue;
         if (best == nullptr || v.getLoudness() < best->getLoudness())
             best = &v;
     }
-    return *best;
+    return best != nullptr ? *best : voices[0];
 }
 
-void Synth::noteOn(int midiNote, float velocity, int channel) noexcept {
-    if (velocity <= 0.0f) {
-        noteOff(midiNote, channel);
-        return;
-    }
-    channel = std::clamp(channel, 1, 16);
+std::uint32_t Synth::nextSeed() noexcept {
+    randomState ^= randomState << 13;
+    randomState ^= randomState >> 17;
+    randomState ^= randomState << 5;
+    return randomState;
+}
+
+NoteContext Synth::makeContext(int channel) const noexcept {
     NoteContext context;
     context.channel = channel;
     context.lfoPhase = {lfos[0].getPhase(), lfos[1].getPhase()};
@@ -210,15 +241,130 @@ void Synth::noteOn(int midiNote, float velocity, int channel) noexcept {
         context.mpePressure = c.pressure;
         context.mpeSlide = c.slide;
     }
-    Voice& v = allocateVoice(midiNote);
-    randomState ^= randomState << 13;
-    randomState ^= randomState >> 17;
-    randomState ^= randomState << 5;
-    v.start(midiNote, std::clamp(velocity, 0.0f, 1.0f), patch, bendSemitones(), ++eventCounter, randomState,
-            context);
+    return context;
+}
+
+void Synth::unisonPosition(int index, int count, NoteContext& context) const noexcept {
+    if (count <= 1)
+        return;
+    // Spread evenly from -1 to 1; alternate sides so that the pan and the
+    // detune are not locked together (sharp voices are not all on the right).
+    const float t = -1.0f + 2.0f * static_cast<float>(index) / static_cast<float>(count - 1);
+    context.detuneSemitones = t * std::clamp(patch.unisonDetune, 0.0f, 100.0f) / 100.0f;
+    const float side = (index % 2 == 0) ? 1.0f : -1.0f;
+    context.pan = side * std::abs(t) * std::clamp(patch.unisonSpread, 0.0f, 1.0f);
+    context.gain = 1.0f / std::sqrt(static_cast<float>(count));
+}
+
+void Synth::noteOn(int midiNote, float velocity, int channel) noexcept {
+    if (velocity <= 0.0f) {
+        noteOff(midiNote, channel);
+        return;
+    }
+    channel = std::clamp(channel, 1, 16);
+    velocity = std::clamp(velocity, 0.0f, 1.0f);
+    if (isMono()) {
+        monoNoteOn(midiNote, velocity, channel);
+        return;
+    }
+    const int count = std::min(patch.unisonVoices, patch.maxVoices);
+    const std::uint64_t order = ++eventCounter;
+    for (int k = 0; k < count; ++k) {
+        NoteContext context = makeContext(channel);
+        unisonPosition(k, count, context);
+        Voice& v = allocateVoice(midiNote, order);
+        v.start(midiNote, velocity, patch, bendSemitones(), order, nextSeed(), context);
+    }
+}
+
+void Synth::startMono(int midiNote, float velocity, int channel, bool glide) noexcept {
+    const int count = patch.unisonVoices;
+    const std::uint64_t order = ++eventCounter;
+    // Where the stack sounds now, for the glide.
+    float fromPitch = -1.0f;
+    if (glide && voices[0].isActive())
+        fromPitch = voices[0].getCurrentPitch();
+    for (int k = 0; k < count; ++k) {
+        NoteContext context = makeContext(channel);
+        unisonPosition(k, count, context);
+        if (fromPitch >= 0.0f) {
+            context.glideFromSemitones = fromPitch - static_cast<float>(midiNote);
+            context.glideTime = patch.glideTime;
+        }
+        voices[static_cast<size_t>(k)].start(midiNote, velocity, patch, bendSemitones(), order, nextSeed(), context);
+    }
+    // Unison got smaller since the last note: let the extra voices go.
+    for (int k = count; k < monoUnison; ++k)
+        voices[static_cast<size_t>(k)].release(++eventCounter);
+    monoUnison = count;
+    monoNote = midiNote;
+}
+
+void Synth::monoNoteOn(int midiNote, float velocity, int channel) noexcept {
+    const bool overlap = numHeld > 0 && monoNote >= 0;
+    // Remember the key (once), dropping the oldest when the list is full.
+    for (int i = 0; i < numHeld; ++i)
+        if (held[static_cast<size_t>(i)].note == midiNote) {
+            std::move(held.begin() + i + 1, held.begin() + numHeld, held.begin() + i);
+            --numHeld;
+            break;
+        }
+    if (numHeld == kMaxHeld) {
+        std::move(held.begin() + 1, held.end(), held.begin());
+        --numHeld;
+    }
+    held[static_cast<size_t>(numHeld++)] = {midiNote, velocity, channel};
+
+    if (overlap && patch.voiceMode == VoiceMode::Legato && voices[0].isActive() &&
+        patch.unisonVoices == monoUnison) {
+        for (int k = 0; k < monoUnison; ++k)
+            voices[static_cast<size_t>(k)].legatoTo(midiNote, patch, bendSemitones(), patch.glideTime);
+        monoNote = midiNote;
+        return;
+    }
+    startMono(midiNote, velocity, channel, overlap);
+}
+
+void Synth::monoNoteOff(int midiNote, int channel) noexcept {
+    (void)channel;
+    bool found = false;
+    for (int i = 0; i < numHeld; ++i)
+        if (held[static_cast<size_t>(i)].note == midiNote) {
+            std::move(held.begin() + i + 1, held.begin() + numHeld, held.begin() + i);
+            --numHeld;
+            found = true;
+            break;
+        }
+    if (!found || midiNote != monoNote)
+        return; // a key that is not sounding
+    if (numHeld > 0) {
+        // Fall back to the newest key still held, gliding there.
+        const HeldNote back = held[static_cast<size_t>(numHeld - 1)];
+        if (patch.voiceMode == VoiceMode::Legato && voices[0].isActive()) {
+            for (int k = 0; k < monoUnison; ++k)
+                voices[static_cast<size_t>(k)].legatoTo(back.note, patch, bendSemitones(), patch.glideTime);
+            monoNote = back.note;
+        } else {
+            startMono(back.note, back.velocity, back.channel, true);
+        }
+        return;
+    }
+    for (int k = 0; k < monoUnison; ++k) {
+        auto& v = voices[static_cast<size_t>(k)];
+        if (!v.isActive() || !v.isKeyDown())
+            continue;
+        if (sustainDown)
+            v.holdForSustain();
+        else
+            v.release(++eventCounter);
+    }
 }
 
 void Synth::noteOff(int midiNote, int channel) noexcept {
+    if (isMono()) {
+        monoNoteOff(midiNote, channel);
+        return;
+    }
     const bool matchChannel = channel != 0 && patch.modulation.mpe;
     for (auto& v : voices) {
         if (!v.isActive() || !v.isKeyDown() || v.getNote() != midiNote)
@@ -305,6 +451,7 @@ void Synth::setSlide(float amount, int channel) noexcept {
 
 void Synth::allNotesOff() noexcept {
     sustainDown = false;
+    numHeld = 0;
     for (auto& v : voices)
         if (v.isActive())
             v.release(++eventCounter);
@@ -312,6 +459,8 @@ void Synth::allNotesOff() noexcept {
 
 void Synth::allSoundOff() noexcept {
     sustainDown = false;
+    numHeld = 0;
+    monoNote = -1;
     effects.reset();
     for (auto& v : voices)
         v.kill();
