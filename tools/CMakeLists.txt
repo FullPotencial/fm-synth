@@ -1,0 +1,2 @@
+add_executable(fmsynth_render render.cpp)
+target_link_libraries(fmsynth_render PRIVATE fmsynth_engine)
