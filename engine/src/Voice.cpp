@@ -10,6 +10,8 @@ namespace {
 constexpr double kDcCutoffHz = 10.0;
 // Below this a voice counts as silent once its carrier envelopes are idle.
 constexpr float kSilence = 1e-5f;
+constexpr double kDeclickSeconds = 0.002;
+constexpr int kControlInterval = 32; // samples between pitch updates
 
 double noteHz(int midiNote, double bendSemitones) {
     return 440.0 * std::pow(2.0, (midiNote - 69 + bendSemitones) / 12.0);
@@ -36,6 +38,7 @@ void Voice::prepare(double newSampleRate) noexcept {
         l.setSampleRate(static_cast<float>(sampleRate));
     internalRate = static_cast<float>(sampleRate);
     dcCoeff = static_cast<float>(1.0 - 2.0 * std::numbers::pi * kDcCutoffHz / sampleRate);
+    declickCoeff = static_cast<float>(std::exp(-1.0 / (kDeclickSeconds * sampleRate)));
     kill();
 }
 
@@ -67,8 +70,18 @@ void Voice::updatePitch(const Patch& patch, double pitchBendSemitones) noexcept 
 void Voice::start(int midiNote, float velocity, const Patch& patch, double pitchBendSemitones,
                   std::uint64_t order, std::uint32_t randomSeed, const NoteContext& context) noexcept {
     const bool wasActive = active;
-    // Modulation state for the new note; pitch modulation restarts neutral.
-    appliedPitchSemitones = 0.0f;
+    pendingDeclick = wasActive;
+    unisonSemitones = context.detuneSemitones;
+    {
+        const float pan = std::clamp(context.pan, -1.0f, 1.0f);
+        const float angle = (pan + 1.0f) * std::numbers::pi_v<float> * 0.25f;
+        panLeft = context.gain * std::cos(angle) * std::numbers::sqrt2_v<float>;
+        panRight = context.gain * std::sin(angle) * std::numbers::sqrt2_v<float>;
+    }
+    setGlide(context.glideFromSemitones, context.glideTime);
+    // Modulation state for the new note; pitch modulation restarts neutral
+    // (apart from the unison offset and glide).
+    appliedPitchSemitones = unisonSemitones + glideOffset;
     appliedRatio.fill(1.0f);
     mod.fill(0.0f);
     hasMod = false;
@@ -134,7 +147,34 @@ void Voice::start(int midiNote, float velocity, const Patch& patch, double pitch
         previous.fill(0.0f);
         previous2.fill(0.0f);
         dcInL = dcOutL = dcInR = dcOutR = 0.0f;
+        lastOutL = lastOutR = declickL = declickR = 0.0f;
+        pendingDeclick = false;
     }
+}
+
+void Voice::setGlide(float fromSemitones, float seconds) noexcept {
+    if (seconds <= 0.0f || fromSemitones == 0.0f) {
+        glideOffset = 0.0f;
+        glideCoeff = 0.0f;
+        return;
+    }
+    glideOffset = fromSemitones;
+    // Exponential approach, ~99% of the way in `seconds` (like a 303 slide:
+    // fast at first, settling into the note).
+    glideCoeff = static_cast<float>(std::exp(-4.6 * kControlInterval / (static_cast<double>(seconds) * sampleRate)));
+}
+
+void Voice::legatoTo(int midiNote, const Patch& patch, double pitchBendSemitones, float glideTime) noexcept {
+    if (!active || note < 0)
+        return;
+    const float from = getCurrentPitch() - static_cast<float>(midiNote);
+    note = midiNote;
+    keyDown = true;
+    sustained = false;
+    setGlide(from, glideTime);
+    filterKeyOctaves = std::clamp(patch.filter.keyTrack, 0.0f, 1.0f) * static_cast<float>(midiNote - 60) / 12.0f;
+    updatePitch(patch, pitchBendSemitones);
+    applyPitchModulation();
 }
 
 void Voice::release(std::uint64_t order) noexcept {
@@ -168,6 +208,9 @@ void Voice::kill() noexcept {
     sustained = false;
     note = -1;
     loudness = 0.0f;
+    glideOffset = 0.0f;
+    pendingDeclick = false;
+    declickL = declickR = lastOutL = lastOutR = 0.0f;
 }
 
 void Voice::computeModulation(const VoiceFrame& frame) noexcept {
@@ -199,7 +242,7 @@ void Voice::computeModulation(const VoiceFrame& frame) noexcept {
 }
 
 void Voice::applyPitchModulation() noexcept {
-    float semis = mod[static_cast<size_t>(ModDest::Pitch)] * kModPitchSemitones;
+    float semis = mod[static_cast<size_t>(ModDest::Pitch)] * kModPitchSemitones + unisonSemitones + glideOffset;
     if (mpeMode)
         semis += mpeBend * mpeBendRange;
     bool changed = semis != appliedPitchSemitones;
@@ -228,9 +271,14 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         mod.fill(0.0f);
         hasMod = false;
     }
-    if (++controlCounter >= 32) {
+    if (++controlCounter >= kControlInterval) {
         controlCounter = 0;
-        if (hasMod || mpeMode || appliedPitchSemitones != 0.0f)
+        if (glideOffset != 0.0f) {
+            glideOffset *= glideCoeff;
+            if (std::abs(glideOffset) < 1e-3f)
+                glideOffset = 0.0f;
+        }
+        if (hasMod || mpeMode || appliedPitchSemitones != 0.0f || glideOffset != 0.0f)
             applyPitchModulation();
     }
 
@@ -298,16 +346,20 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
     }
     loudness = level;
 
-    // Voice chain: Drive -> Filter -> Amp.
+    // Voice chain: Drive -> Filter (or Filter -> Drive) -> Amp.
     const auto modAt = [this](ModDest d) { return hasMod ? mod[static_cast<size_t>(d)] : 0.0f; };
-    if (frame.driveEnabled) {
+    const auto drive = [&] {
+        if (!frame.driveEnabled)
+            return;
         float driveGain = frame.driveGain;
         if (const float m = modAt(ModDest::DriveAmount); m != 0.0f)
             driveGain = std::pow(10.0f, std::clamp(frame.driveAmount + m, 0.0f, 1.0f) * kMaxDriveDb / 20.0f);
         const float wet = std::clamp(frame.driveMix + modAt(ModDest::DriveMix), 0.0f, 1.0f);
         l += wet * (applyDrive(frame.driveType, l, driveGain) - l);
         r += wet * (applyDrive(frame.driveType, r, driveGain) - r);
-    }
+    };
+    if (!frame.drivePostFilter)
+        drive();
     const float filterEnv = filterEnvelope.process();
     if (frame.filterEnabled) {
         const float octaves = frame.cutoffOctaves + filterKeyOctaves + filterEnvOctaves * filterEnv +
@@ -325,6 +377,8 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
             r = filterRight[1].process(r, frame.filterMode);
         }
     }
+    if (frame.drivePostFilter)
+        drive();
 
     float amp = velocityGain * frame.outputGain;
     if (const float m = modAt(ModDest::Volume); m != 0.0f)
@@ -336,11 +390,28 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
     dcInL = l;
     dcOutR = r - dcInR + dcCoeff * dcOutR;
     dcInR = r;
-    left += dcOutL;
-    right += dcOutR;
+    float outL = dcOutL * panLeft;
+    float outR = dcOutR * panRight;
+    if (pendingDeclick) {
+        declickL = lastOutL - outL;
+        declickR = lastOutR - outR;
+        pendingDeclick = false;
+    }
+    if (declickL != 0.0f || declickR != 0.0f) {
+        outL += declickL;
+        outR += declickR;
+        declickL *= declickCoeff;
+        declickR *= declickCoeff;
+        if (std::abs(declickL) < 1e-6f && std::abs(declickR) < 1e-6f)
+            declickL = declickR = 0.0f;
+    }
+    lastOutL = outL;
+    lastOutR = outR;
+    left += outL;
+    right += outR;
 
     const bool done = frame.carrierMask != 0 ? !carrierRunning : !anyRunning;
-    if (done && std::abs(dcOutL) < kSilence && std::abs(dcOutR) < kSilence)
+    if (done && std::abs(outL) < kSilence && std::abs(outR) < kSilence)
         kill();
 }
 

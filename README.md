@@ -18,6 +18,8 @@ Status: early development (milestone 5 of the v1 spec: the voice chain and effec
 - Per voice: Drive (soft clip or wavefolder) and a zero-delay-feedback SVF filter (LP/BP/HP/Notch, 12 or 24 dB) with its own envelope and key tracking. Both off by default.
 - Global effects in fixed order: Chorus, Delay (free or tempo-synced, ping-pong), Reverb (8-line FDN), 3-band EQ. All off by default.
 - Click-free parameter changes (10 ms smoothing on levels, Out, pan and the matrix).
+- Voice modes Poly, Mono and Legato with last-note priority and glide on overlapping notes (303-style slide), unison up to 8 voices with detune and stereo spread, and Drive before or after the filter (after = the acid order). A sounding voice that restarts fades its old output out over 2 ms, so fast rolling basslines do not click.
+- A factory bank of 25 presets aimed at psytrance (rolling basses, acid, leads, plucks, FX, pads) in a browser in the header and in the host's program list. The four macros follow one rule across the bank: 1 tone, 2 FM amount, 3 drive, 4 the preset's special move.
 
 ## Layout
 
@@ -26,7 +28,7 @@ Status: early development (milestone 5 of the v1 spec: the voice chain and effec
 | `engine/` | The sound engine. Plain C++20, no JUCE dependency. |
 | `plugin/` | The JUCE plugin wrapper (parameters, MIDI, state). |
 | `tests/` | Unit tests (Catch2). |
-| `tools/` | `fmsynth_render`: renders a demo phrase to a WAV file (`fmsynth_render --list`, then `fmsynth_render bell bell.wav [oversampling]`). |
+| `tools/` | `fmsynth_render`: renders a demo phrase to a WAV file (`fmsynth_render --list`, then `fmsynth_render bell bell.wav [oversampling]`). `fmsynth_presets`: renders the factory presets through the plugin's parameter code at 145 BPM (`fmsynth_presets out-dir [filter]`), or checks them all (`--check`, also run by ctest). |
 
 ## Build
 

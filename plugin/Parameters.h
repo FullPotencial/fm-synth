@@ -62,6 +62,12 @@ private:
     std::atomic<float>* bendRange = nullptr;
     std::atomic<float>* oversampling = nullptr;
     std::atomic<float>* oversamplingRender = nullptr;
+    std::atomic<float>* voiceMode = nullptr;
+    std::atomic<float>* glideTime = nullptr;
+    std::atomic<float>* unisonVoices = nullptr;
+    std::atomic<float>* unisonDetune = nullptr;
+    std::atomic<float>* unisonSpread = nullptr;
+    std::atomic<float>* drivePosition = nullptr;
 
     // Drive, filter and effects. kChainIds lists their parameter IDs in the
     // same order as the Chain enum.

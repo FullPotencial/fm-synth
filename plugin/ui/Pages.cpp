@@ -409,7 +409,7 @@ EffectsPage::EffectsPage(State& state) {
         panels.push_back(std::move(panel));
         return panels.back().get();
     };
-    make("Drive (per voice)", "Drive", {"drive_on", "drive_type", "drive_amount", "drive_mix"});
+    make("Drive (per voice)", "Drive", {"drive_on", "drive_type", "drive_position", "drive_amount", "drive_mix"});
     make("Filter (per voice)", "Filter",
          {"filter_on", "filter_mode", "filter_slope", "filter_cutoff", "filter_res", "filter_keytrack", "filter_env",
           "filter_attack", "filter_decay", "filter_sustain", "filter_release"});
@@ -421,7 +421,12 @@ EffectsPage::EffectsPage(State& state) {
     make("EQ", "EQ",
          {"eq_on", "eq_low_freq", "eq_low_gain", "eq_mid_freq", "eq_mid_gain", "eq_mid_q", "eq_high_freq",
           "eq_high_gain"});
-    auto* voice = make("Voice & quality", "", {});
+    auto* voice = make("Voice: mono, glide, unison", "", {});
+    voice->add(state, "voice_mode", "Mode");
+    voice->add(state, "glide_time", "Glide");
+    voice->add(state, "unison_voices", "Unison");
+    voice->add(state, "unison_detune", "Detune");
+    voice->add(state, "unison_spread", "Spread");
     voice->add(state, "voices", "Voices");
     voice->add(state, "velocity_sens", "Velocity");
     voice->add(state, "bend_range", "Bend Range");

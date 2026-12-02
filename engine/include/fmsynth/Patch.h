@@ -73,6 +73,9 @@ struct DriveParams {
     DriveType type = DriveType::SoftClip;
     float amount = 0.3f; // 0..1, input gain 0..+36 dB
     float mix = 1.0f;    // 0..1
+    // false: Drive -> Filter (the FM grit gets filtered). true: Filter ->
+    // Drive, the classic acid order: the resonant peak is what distorts.
+    bool postFilter = false;
 };
 
 // Per-voice filter after the drive. Off by default: FM makes its own tone.
@@ -89,6 +92,15 @@ struct FilterParams {
 
 inline constexpr float kFilterEnvelopeOctaves = 6.0f;
 inline constexpr float kMaxDriveDb = 36.0f;
+
+// How notes share voices.
+enum class VoiceMode : int {
+    Poly = 0, // every note its own voice(s)
+    Mono,     // one note at a time; every new note restarts the envelopes
+    Legato,   // one note at a time; overlapping notes only change pitch
+};
+
+inline constexpr int kMaxUnison = 8;
 
 struct Patch {
     std::array<OperatorParams, kNumOperators> ops{};
@@ -107,6 +119,16 @@ struct Patch {
     float velocitySensitivity = 1.0f; // 0..1
     float pitchBendRange = 2.0f;      // semitones
     int maxVoices = 16;               // 1..32
+
+    VoiceMode voiceMode = VoiceMode::Poly;
+    // Seconds to slide to a new note when it overlaps the previous one
+    // (Mono and Legato, like a 303 slide). 0 = jump.
+    float glideTime = 0.0f;
+    // Voices stacked per note (1..8), spread over +-unisonDetune cents and
+    // panned over +-unisonSpread. Each costs a full voice.
+    int unisonVoices = 1;
+    float unisonDetune = 0.0f; // cents, 0..100
+    float unisonSpread = 0.0f; // 0..1
     // Internal oversampling factor: 1, 2, 4 or 8. Operators, envelopes and
     // smoothing run at sampleRate * oversampling; the output is filtered and
     // decimated back down, which removes most of the aliasing heavy FM makes.

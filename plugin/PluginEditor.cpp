@@ -7,7 +7,7 @@ constexpr int kHeaderHeight = 92;
 
 FMSynthEditor::FMSynthEditor(FMSynthProcessor& p)
     : AudioProcessorEditor(p), processor(p), operators(p.getState()), matrix(p.getState()),
-      modulation(p.getState()), effects(p.getState()) {
+      modulation(p.getState()), effects(p.getState()), presetBar(p) {
     setLookAndFeel(&theme);
     auto& state = p.getState();
 
@@ -25,6 +25,7 @@ FMSynthEditor::FMSynthEditor(FMSynthProcessor& p)
         addChildComponent(*pages[static_cast<size_t>(i)]);
     }
 
+    addAndMakeVisible(presetBar);
     for (int n = 1; n <= 4; ++n) {
         auto knob = std::make_unique<ui::Knob>(state, "macro" + juce::String(n), "Macro " + juce::String(n),
                                                ui::colours::modulation);
@@ -74,10 +75,10 @@ void FMSynthEditor::paint(juce::Graphics& g) {
 
 void FMSynthEditor::resized() {
     auto header = getLocalBounds().removeFromTop(kHeaderHeight);
-    header.removeFromLeft(210);
-    auto tabArea = header.removeFromLeft(470).withSizeKeepingCentre(470, 38);
+    header.removeFromLeft(200);
+    auto tabArea = header.removeFromLeft(420).withSizeKeepingCentre(420, 38);
     for (auto& tab : tabs)
-        tab.setBounds(tabArea.removeFromLeft(114).reduced(2, 0));
+        tab.setBounds(tabArea.removeFromLeft(105).reduced(2, 0));
 
     header.removeFromRight(12);
     for (auto it = headerKnobs.rbegin(); it != headerKnobs.rend(); ++it) {
@@ -85,6 +86,7 @@ void FMSynthEditor::resized() {
                                                                                          ui::Knob::kHeight));
         header.removeFromRight(it == headerKnobs.rbegin() ? 18 : 4);
     }
+    presetBar.setBounds(header.reduced(10, 0).withSizeKeepingCentre(header.getWidth() - 20, 30));
 
     const auto body = getLocalBounds().withTrimmedTop(kHeaderHeight);
     for (auto* p : pages)

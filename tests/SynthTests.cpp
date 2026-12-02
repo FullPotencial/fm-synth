@@ -148,7 +148,7 @@ TEST_CASE("Full feedback on every algorithm stays finite and bounded", "[synth]"
         INFO("algorithm " << alg);
         for (float s : out.left)
             REQUIRE(std::isfinite(s));
-        CHECK(peak(out.left) < 8.0f);
+        CHECK(peak(out.left) < 16.0f); // 6 carriers x 4 notes at the -6 dB headroom: at most 12
     }
 }
 

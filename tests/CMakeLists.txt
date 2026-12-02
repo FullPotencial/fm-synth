@@ -7,6 +7,7 @@ add_executable(fmsynth_tests
     OversamplerTests.cpp
     ScalingTests.cpp
     SynthTests.cpp
+    VoiceModeTests.cpp
     VoiceFxTests.cpp)
 target_link_libraries(fmsynth_tests PRIVATE fmsynth_engine Catch2::Catch2WithMain)
 

@@ -54,6 +54,7 @@ void addVoiceChainAndEffects(juce::AudioProcessorValueTreeState::ParameterLayout
     addChoice(*drive, "drive_type", "Drive Type", StringArray{"Soft Clip", "Wavefolder"}, 0);
     addFloat(*drive, "drive_amount", "Drive Amount", 0.0f, 100.0f, 0.1f, 30.0f);
     addFloat(*drive, "drive_mix", "Drive Mix", 0.0f, 100.0f, 0.1f, 100.0f, "%");
+    addChoice(*drive, "drive_position", "Drive Position", StringArray{"Pre Filter", "Post Filter"}, 0);
     layout.add(std::move(drive));
 
     auto filter = std::make_unique<juce::AudioProcessorParameterGroup>("filter", "Filter", " | ");
@@ -200,6 +201,24 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
     layout.add(std::make_unique<AudioParameterInt>(ParameterID{"bend_range", kVersion}, "Pitch Bend Range", 0,
                                                    24, 2, AudioParameterIntAttributes().withLabel("st")));
 
+    // Voice mode, glide and unison (added for the psytrance bank).
+    layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"voice_mode", kVersion}, "Voice Mode",
+                                                      StringArray{"Poly", "Mono", "Legato"}, 0));
+    {
+        NormalisableRange<float> glide(0.0f, 2.0f, 0.0001f);
+        glide.setSkewForCentre(0.15f);
+        layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"glide_time", kVersion}, "Glide Time", glide,
+                                                         0.0f, AudioParameterFloatAttributes().withLabel("s")));
+    }
+    layout.add(std::make_unique<AudioParameterInt>(ParameterID{"unison_voices", kVersion}, "Unison Voices", 1,
+                                                   fmsynth::kMaxUnison, 1));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"unison_detune", kVersion}, "Unison Detune",
+                                                     NormalisableRange<float>(0.0f, 100.0f, 0.1f), 20.0f,
+                                                     AudioParameterFloatAttributes().withLabel("ct")));
+    layout.add(std::make_unique<AudioParameterFloat>(ParameterID{"unison_spread", kVersion}, "Unison Spread",
+                                                     NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f,
+                                                     AudioParameterFloatAttributes().withLabel("%")));
+
     const StringArray factors{"1x", "2x", "4x", "8x"};
     layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"oversampling", kVersion}, "Oversampling",
                                                       factors, 1));
@@ -322,6 +341,12 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
     bendRange = get(s, "bend_range");
     oversampling = get(s, "oversampling");
     oversamplingRender = get(s, "oversampling_render");
+    voiceMode = get(s, "voice_mode");
+    glideTime = get(s, "glide_time");
+    unisonVoices = get(s, "unison_voices");
+    unisonDetune = get(s, "unison_detune");
+    unisonSpread = get(s, "unison_spread");
+    drivePosition = get(s, "drive_position");
     for (size_t i = 0; i < chain.size(); ++i)
         chain[i] = get(s, kChainIds[i]);
     for (int n = 1; n <= 3; ++n) {
@@ -429,6 +454,11 @@ void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
     patch.pitchBendRange = bendRange->load();
     const int factorIndex = juce::jlimit(0, 3, juce::roundToInt((offline ? oversamplingRender : oversampling)->load()));
     patch.oversampling = 1 << factorIndex;
+    patch.voiceMode = static_cast<fmsynth::VoiceMode>(juce::jlimit(0, 2, juce::roundToInt(voiceMode->load())));
+    patch.glideTime = glideTime->load();
+    patch.unisonVoices = juce::roundToInt(unisonVoices->load());
+    patch.unisonDetune = unisonDetune->load();
+    patch.unisonSpread = unisonSpread->load() / 100.0f;
 
     const auto v = [this](Chain c) { return chain[static_cast<size_t>(c)]->load(); };
     const auto on = [&v](Chain c) { return v(c) >= 0.5f; };
@@ -439,6 +469,7 @@ void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
     d.type = static_cast<fmsynth::DriveType>(juce::jlimit(0, 1, index(DriveType)));
     d.amount = v(DriveAmount) / 100.0f;
     d.mix = v(DriveMix) / 100.0f;
+    d.postFilter = juce::roundToInt(drivePosition->load()) == 1;
 
     auto& f = patch.filter;
     f.enabled = on(FilterOn);
