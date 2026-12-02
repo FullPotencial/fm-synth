@@ -151,6 +151,34 @@ private:
         "eq_high_gain",
     };
     std::array<std::atomic<float>*, kNumChain> chain{};
+
+    // Modulation
+    struct Lfo {
+        std::atomic<float>* shape;
+        std::atomic<float>* rate;
+        std::atomic<float>* sync;
+        std::atomic<float>* delay;
+        std::atomic<float>* fade;
+        std::atomic<float>* retrig; // null for the global LFO 3
+    };
+    struct ModEnv {
+        std::atomic<float>* attack;
+        std::atomic<float>* decay;
+        std::atomic<float>* sustain;
+        std::atomic<float>* release;
+    };
+    struct Slot {
+        std::atomic<float>* source;
+        std::atomic<float>* dest;
+        std::atomic<float>* amount;
+        std::atomic<float>* via;
+    };
+    std::array<Lfo, 3> lfos{};
+    std::array<ModEnv, 2> modEnvs{};
+    std::array<std::atomic<float>*, 4> macros{};
+    std::atomic<float>* mpeOn = nullptr;
+    std::atomic<float>* mpeBendRange = nullptr;
+    std::array<Slot, fmsynth::kMaxModSlots> slots{};
 };
 
 } // namespace params

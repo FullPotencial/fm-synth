@@ -28,13 +28,20 @@ public:
     void setPatch(const Patch& patch) noexcept;
     const Patch& getPatch() const noexcept { return patch; }
 
-    void noteOn(int midiNote, float velocity) noexcept;
-    void noteOff(int midiNote) noexcept;
+    // `channel` is the MIDI channel 1..16. It only matters in MPE mode, where
+    // each note has its own channel for bend, pressure and slide.
+    void noteOn(int midiNote, float velocity, int channel = 1) noexcept;
+    void noteOff(int midiNote, int channel = 0) noexcept; // 0 = any channel
     void setSustainPedal(bool down) noexcept;
     // Host tempo, for tempo-synced delay times.
     void setTempo(double bpm) noexcept;
-    // -1..1, scaled by the patch's pitch bend range.
-    void setPitchBend(float amount) noexcept;
+    // -1..1, scaled by the patch's pitch bend range. In MPE mode a bend on a
+    // member channel (2..16) bends only the notes on that channel.
+    void setPitchBend(float amount, int channel = 1) noexcept;
+    void setModWheel(float amount) noexcept;                  // 0..1
+    void setChannelPressure(float amount, int channel = 1) noexcept; // 0..1
+    void setPolyPressure(int midiNote, float amount) noexcept; // 0..1
+    void setSlide(float amount, int channel = 1) noexcept;     // CC74, 0..1
     void allNotesOff() noexcept; // release everything
     void allSoundOff() noexcept; // silence everything now
 
@@ -74,6 +81,19 @@ private:
     float pitchBend = 0.0f;
     std::uint64_t eventCounter = 0;
     std::uint32_t randomState = 0x12345678u;
+
+    // Modulation
+    std::array<Lfo, 3> lfos{}; // 1 and 2 free-run for non-retriggered voices; 3 is global
+    std::array<float, 3> lfoHz{};
+    struct ChannelState {
+        float bend = 0.0f;
+        float pressure = 0.0f;
+        float slide = 0.0f;
+    };
+    std::array<ChannelState, 17> channels{}; // MPE member channels, by number
+    bool isMemberChannel(int channel) const noexcept {
+        return patch.modulation.mpe && channel >= 2 && channel <= 16;
+    }
 };
 
 } // namespace fmsynth

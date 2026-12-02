@@ -2,6 +2,7 @@ add_library(fmsynth_engine STATIC
     src/Algorithms.cpp
     src/Effects.cpp
     src/Envelope.cpp
+    src/Modulation.cpp
     src/Operator.cpp
     src/Oversampler.cpp
     src/Patch.cpp

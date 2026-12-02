@@ -20,6 +20,8 @@ void Synth::prepare(double newSampleRate) {
     effects.prepare(sampleRate); // the next setPatch() sets its parameters
     sustainDown = false;
     pitchBend = 0.0f;
+    channels.fill({});
+    target.modWheel = target.aftertouch = target.slide = target.pitchBend = 0.0f;
     configureRate(patch.oversampling);
     outputSilent = true;
     computeTargets();
@@ -33,6 +35,10 @@ void Synth::configureRate(int oversamplingFactor) noexcept {
     smoothing = static_cast<float>(1.0 - std::exp(-1.0 / (kSmoothingSeconds * internalRate)));
     for (auto& v : voices)
         v.prepare(internalRate); // also silences the voice
+    for (auto& l : lfos) {
+        l.setSampleRate(static_cast<float>(internalRate));
+        l.start(true, 0.0f, 0x9e3779b9u);
+    }
 }
 
 void Synth::setPatch(const Patch& newPatch) noexcept {
@@ -84,6 +90,31 @@ void Synth::computeTargets() noexcept {
     target.resonance = std::clamp(filter.resonance, 0.0f, 1.0f);
     target.outputGain = patch.volume * kHeadroom;
 
+    // Modulation. Only the macros glide (like knobs); the rest is settings.
+    const auto& m = patch.modulation;
+    for (int i = 0; i < kNumOperators; ++i) {
+        const auto ui = static_cast<size_t>(i);
+        target.pan[ui] = std::clamp(patch.ops[ui].pan, -1.0f, 1.0f);
+        target.outGain[ui] = levelToGain(patch.ops[ui].out);
+    }
+    target.driveAmount = std::clamp(drive.amount, 0.0f, 1.0f);
+    target.numSlots = 0;
+    for (const auto& slot : m.slots) {
+        const bool used = slot.source != ModSource::None && slot.dest != ModDest::None &&
+                          slot.amount != 0.0f && static_cast<int>(slot.source) < kNumModSources &&
+                          static_cast<int>(slot.dest) < kNumModDests && static_cast<int>(slot.via) < kNumModSources;
+        if (used)
+            target.slots[static_cast<size_t>(target.numSlots++)] = slot;
+    }
+    for (size_t k = 0; k < 3; ++k)
+        lfoHz[k] = lfoRateHz(m.lfos[k], tempo);
+    target.lfoParams = {m.lfos[0], m.lfos[1]};
+    target.lfoHz = {lfoHz[0], lfoHz[1]};
+    for (size_t k = 0; k < 4; ++k)
+        target.macros[k] = std::clamp(m.macros[k], 0.0f, 1.0f);
+    target.mpe = m.mpe;
+    target.mpeBendRange = m.mpeBendRange;
+
     // Switches apply at once; only the continuous values glide.
     frame.carrierMask = target.carrierMask;
     frame.driveEnabled = target.driveEnabled;
@@ -91,6 +122,15 @@ void Synth::computeTargets() noexcept {
     frame.filterEnabled = target.filterEnabled;
     frame.filterMode = target.filterMode;
     frame.filterSteep = target.filterSteep;
+    frame.pan = target.pan;
+    frame.outGain = target.outGain;
+    frame.driveAmount = target.driveAmount;
+    frame.slots = target.slots;
+    frame.numSlots = target.numSlots;
+    frame.lfoParams = target.lfoParams;
+    frame.lfoHz = target.lfoHz;
+    frame.mpe = target.mpe;
+    frame.mpeBendRange = target.mpeBendRange;
     if (snapNext) {
         frame = target;
         snapNext = false;
@@ -115,6 +155,12 @@ void Synth::smoothStep() noexcept {
     glide(frame.cutoffOctaves, target.cutoffOctaves);
     glide(frame.resonance, target.resonance);
     glide(frame.outputGain, target.outputGain);
+    for (size_t k = 0; k < 4; ++k)
+        glide(frame.macros[k], target.macros[k]);
+    glide(frame.modWheel, target.modWheel);
+    glide(frame.aftertouch, target.aftertouch);
+    glide(frame.slide, target.slide);
+    glide(frame.pitchBend, target.pitchBend);
 }
 
 Voice& Synth::allocateVoice(int midiNote) noexcept {
@@ -149,21 +195,35 @@ Voice& Synth::allocateVoice(int midiNote) noexcept {
     return *best;
 }
 
-void Synth::noteOn(int midiNote, float velocity) noexcept {
+void Synth::noteOn(int midiNote, float velocity, int channel) noexcept {
     if (velocity <= 0.0f) {
-        noteOff(midiNote);
+        noteOff(midiNote, channel);
         return;
+    }
+    channel = std::clamp(channel, 1, 16);
+    NoteContext context;
+    context.channel = channel;
+    context.lfoPhase = {lfos[0].getPhase(), lfos[1].getPhase()};
+    if (isMemberChannel(channel)) {
+        const auto& c = channels[static_cast<size_t>(channel)];
+        context.mpeBend = c.bend;
+        context.mpePressure = c.pressure;
+        context.mpeSlide = c.slide;
     }
     Voice& v = allocateVoice(midiNote);
     randomState ^= randomState << 13;
     randomState ^= randomState >> 17;
     randomState ^= randomState << 5;
-    v.start(midiNote, std::clamp(velocity, 0.0f, 1.0f), patch, bendSemitones(), ++eventCounter, randomState);
+    v.start(midiNote, std::clamp(velocity, 0.0f, 1.0f), patch, bendSemitones(), ++eventCounter, randomState,
+            context);
 }
 
-void Synth::noteOff(int midiNote) noexcept {
+void Synth::noteOff(int midiNote, int channel) noexcept {
+    const bool matchChannel = channel != 0 && patch.modulation.mpe;
     for (auto& v : voices) {
         if (!v.isActive() || !v.isKeyDown() || v.getNote() != midiNote)
+            continue;
+        if (matchChannel && v.getChannel() != channel)
             continue;
         if (sustainDown)
             v.holdForSustain();
@@ -186,14 +246,61 @@ void Synth::setTempo(double bpm) noexcept {
     if (bpm > 0.0 && bpm != tempo) {
         tempo = bpm;
         effects.setParams(patch.effects, tempo);
+        for (size_t k = 0; k < 3; ++k)
+            lfoHz[k] = lfoRateHz(patch.modulation.lfos[k], tempo);
+        target.lfoHz = frame.lfoHz = {lfoHz[0], lfoHz[1]};
     }
 }
 
-void Synth::setPitchBend(float amount) noexcept {
-    pitchBend = std::clamp(amount, -1.0f, 1.0f);
+void Synth::setPitchBend(float amount, int channel) noexcept {
+    amount = std::clamp(amount, -1.0f, 1.0f);
+    if (isMemberChannel(channel)) {
+        channels[static_cast<size_t>(channel)].bend = amount;
+        for (auto& v : voices)
+            if (v.isActive() && v.getChannel() == channel)
+                v.setMpeBend(amount);
+        return;
+    }
+    pitchBend = amount;
+    target.pitchBend = amount;
     for (auto& v : voices)
         if (v.isActive())
             v.updatePitch(patch, bendSemitones());
+}
+
+void Synth::setModWheel(float amount) noexcept {
+    target.modWheel = std::clamp(amount, 0.0f, 1.0f);
+}
+
+void Synth::setChannelPressure(float amount, int channel) noexcept {
+    amount = std::clamp(amount, 0.0f, 1.0f);
+    if (isMemberChannel(channel)) {
+        channels[static_cast<size_t>(channel)].pressure = amount;
+        for (auto& v : voices)
+            if (v.isActive() && v.getChannel() == channel)
+                v.setPressure(amount);
+        return;
+    }
+    target.aftertouch = amount;
+}
+
+void Synth::setPolyPressure(int midiNote, float amount) noexcept {
+    amount = std::clamp(amount, 0.0f, 1.0f);
+    for (auto& v : voices)
+        if (v.isActive() && v.getNote() == midiNote)
+            v.setPressure(amount);
+}
+
+void Synth::setSlide(float amount, int channel) noexcept {
+    amount = std::clamp(amount, 0.0f, 1.0f);
+    if (isMemberChannel(channel)) {
+        channels[static_cast<size_t>(channel)].slide = amount;
+        for (auto& v : voices)
+            if (v.isActive() && v.getChannel() == channel)
+                v.setSlide(amount);
+        return;
+    }
+    target.slide = amount;
 }
 
 void Synth::allNotesOff() noexcept {
@@ -211,8 +318,18 @@ void Synth::allSoundOff() noexcept {
 }
 
 void Synth::renderInternal(float* left, float* right, int numSamples) noexcept {
+    const auto& lp = patch.modulation.lfos;
+    const bool freeRun1 = !lp[0].retrigger;
+    const bool freeRun2 = !lp[1].retrigger;
+    const bool runGlobal = frame.numSlots > 0;
     for (int n = 0; n < numSamples; ++n) {
         smoothStep();
+        if (freeRun1)
+            lfos[0].process(lp[0], lfoHz[0]);
+        if (freeRun2)
+            lfos[1].process(lp[1], lfoHz[1]);
+        if (runGlobal)
+            frame.lfo3 = lfos[2].process(lp[2], lfoHz[2]);
         float l = 0.0f;
         float r = 0.0f;
         for (auto& v : voices)
