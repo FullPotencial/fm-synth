@@ -59,6 +59,8 @@ private:
     double sampleRate = 48000.0;
     int note = -1;
     float velocityGain = 1.0f;
+    // Per-operator gain from key scaling and velocity, fixed at note on.
+    std::array<float, kNumOperators> noteGain{};
     bool active = false;
     bool keyDown = false;
     bool sustained = false; // held by the pedal after the key went up

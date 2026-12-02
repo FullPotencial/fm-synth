@@ -45,6 +45,11 @@ public:
     void setShape(const EnvelopeShape& shape) noexcept;
     const EnvelopeShape& getShape() const noexcept { return shape; }
 
+    // Multiplies segment times from the next segment on: `all` for every
+    // segment (rate scaling), `first` additionally for segment 0 (velocity
+    // to attack). 1 leaves the shape's times as they are.
+    void setTimeScale(float all, float first) noexcept;
+
     void gateOn() noexcept;
     void gateOff() noexcept;
     void reset() noexcept;
@@ -61,6 +66,8 @@ private:
 
     EnvelopeShape shape{};
     double sampleRate = 48000.0;
+    float timeScale = 1.0f;
+    float firstSegmentScale = 1.0f;
 
     Stage stage = Stage::Idle;
     bool gate = false;

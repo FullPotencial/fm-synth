@@ -52,6 +52,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
     layout.add(std::make_unique<AudioParameterInt>(ParameterID{"bend_range", kVersion}, "Pitch Bend Range", 0,
                                                    24, 2, AudioParameterIntAttributes().withLabel("st")));
 
+    const StringArray factors{"1x", "2x", "4x", "8x"};
+    layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"oversampling", kVersion}, "Oversampling",
+                                                      factors, 1));
+    layout.add(std::make_unique<AudioParameterChoice>(ParameterID{"oversampling_render", kVersion},
+                                                      "Oversampling (Render)", factors, 2));
+
     StringArray waveforms{"Sine",        "Half Sine",   "Abs Sine",  "Quarter Sine", "Alt Sine",
                           "Camel Sine",  "Square Sine", "Saw Sine",  "Noise"};
     StringArray phaseModes{"Key Sync", "Free", "Random"};
@@ -116,6 +122,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         group->addChild(std::make_unique<AudioParameterFloat>(ParameterID{opId(op, "release"), kVersion},
                                                               opName(op, "Release"), secondsRange(30.0f), 0.3f,
                                                               AudioParameterFloatAttributes().withLabel("s")));
+        const StringArray curves{"Linear", "Exponential"};
+        group->addChild(std::make_unique<AudioParameterInt>(
+            ParameterID{opId(op, "key_break"), kVersion}, opName(op, "Key Breakpoint"), 0, 127, 60,
+            AudioParameterIntAttributes().withStringFromValueFunction(
+                [](int v, int) { return MidiMessage::getMidiNoteName(v, true, true, 3); })));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "key_left_depth"), kVersion}, opName(op, "Key Left Depth"),
+            NormalisableRange<float>(-48.0f, 48.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("dB/oct")));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "key_right_depth"), kVersion}, opName(op, "Key Right Depth"),
+            NormalisableRange<float>(-48.0f, 48.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("dB/oct")));
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "key_left_curve"), kVersion},
+                                                               opName(op, "Key Left Curve"), curves, 0));
+        group->addChild(std::make_unique<AudioParameterChoice>(ParameterID{opId(op, "key_right_curve"), kVersion},
+                                                               opName(op, "Key Right Curve"), curves, 0));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "rate_scaling"), kVersion}, opName(op, "Rate Scaling"),
+            NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("%")));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "vel_level"), kVersion}, opName(op, "Velocity > Level"),
+            NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("%")));
+        group->addChild(std::make_unique<AudioParameterFloat>(
+            ParameterID{opId(op, "vel_attack"), kVersion}, opName(op, "Velocity > Attack"),
+            NormalisableRange<float>(-100.0f, 100.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel("%")));
         layout.add(std::move(group));
     }
 
@@ -140,6 +170,8 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
     velocity = get(s, "velocity_sens");
     voices = get(s, "voices");
     bendRange = get(s, "bend_range");
+    oversampling = get(s, "oversampling");
+    oversamplingRender = get(s, "oversampling_render");
     for (int op = 1; op <= fmsynth::kNumOperators; ++op) {
         auto& o = ops[static_cast<size_t>(op - 1)];
         o.coarse = get(s, opId(op, "coarse"));
@@ -158,12 +190,20 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
         o.decay = get(s, opId(op, "decay"));
         o.sustain = get(s, opId(op, "sustain"));
         o.release = get(s, opId(op, "release"));
+        o.keyBreak = get(s, opId(op, "key_break"));
+        o.keyLeftDepth = get(s, opId(op, "key_left_depth"));
+        o.keyRightDepth = get(s, opId(op, "key_right_depth"));
+        o.keyLeftCurve = get(s, opId(op, "key_left_curve"));
+        o.keyRightCurve = get(s, opId(op, "key_right_curve"));
+        o.rateScaling = get(s, opId(op, "rate_scaling"));
+        o.velLevel = get(s, opId(op, "vel_level"));
+        o.velAttack = get(s, opId(op, "vel_attack"));
         for (int source = 1; source <= fmsynth::kNumOperators; ++source)
             matrix[static_cast<size_t>(op - 1)][static_cast<size_t>(source - 1)] = get(s, matrixId(op, source));
     }
 }
 
-void Bindings::readInto(fmsynth::Patch& patch) const {
+void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
     for (size_t i = 0; i < ops.size(); ++i) {
         const auto& o = ops[i];
         auto& p = patch.ops[i];
@@ -183,6 +223,14 @@ void Bindings::readInto(fmsynth::Patch& patch) const {
         p.phase = o.phase->load() / 360.0f;
         p.envelope = fmsynth::EnvelopeShape::adsr(o.attack->load(), o.decay->load(), o.sustain->load() / 100.0f,
                                                   o.release->load());
+        p.keyBreakpoint = juce::roundToInt(o.keyBreak->load());
+        p.keyLeftDepth = o.keyLeftDepth->load();
+        p.keyRightDepth = o.keyRightDepth->load();
+        p.keyLeftCurve = o.keyLeftCurve->load() >= 0.5f ? fmsynth::KeyCurve::Exponential : fmsynth::KeyCurve::Linear;
+        p.keyRightCurve = o.keyRightCurve->load() >= 0.5f ? fmsynth::KeyCurve::Exponential : fmsynth::KeyCurve::Linear;
+        p.rateScaling = o.rateScaling->load() / 100.0f;
+        p.velocityToLevel = o.velLevel->load() / 100.0f;
+        p.velocityToAttack = o.velAttack->load() / 100.0f;
     }
 
     const int alg = juce::roundToInt(algorithm->load());
@@ -200,6 +248,8 @@ void Bindings::readInto(fmsynth::Patch& patch) const {
     patch.velocitySensitivity = velocity->load() / 100.0f;
     patch.maxVoices = juce::roundToInt(voices->load());
     patch.pitchBendRange = bendRange->load();
+    const int factorIndex = juce::jlimit(0, 3, juce::roundToInt((offline ? oversamplingRender : oversampling)->load()));
+    patch.oversampling = 1 << factorIndex;
 }
 
 } // namespace params

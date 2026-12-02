@@ -1,5 +1,5 @@
 // Renders a short phrase with one of the demo patches to a 16-bit stereo WAV.
-// Usage: fmsynth_render <patch> out.wav
+// Usage: fmsynth_render <patch> out.wav [oversampling=4]
 //        fmsynth_render --list
 // The demo patches follow the recipes in chapter 11 of the research doc.
 #include "fmsynth/Algorithms.h"
@@ -87,7 +87,15 @@ Patch epiano() {
     op(p, 4).coarse = 14.0f;
     op(p, 4).level = 72.0f;
     op(p, 4).envelope = EnvelopeShape::adsr(0.0005f, 0.12f, 0.0f, 0.1f);
-    p.velocitySensitivity = 0.8f;
+    // Soft notes are mellow: velocity mostly drives the modulators.
+    op(p, 2).velocityToLevel = 0.5f;
+    op(p, 4).velocityToLevel = 0.8f;
+    // The tine fades out up the keyboard, like on the real instrument.
+    op(p, 4).keyRightDepth = -6.0f;
+    // Higher notes decay faster.
+    for (auto& o : p.ops)
+        o.rateScaling = 0.4f;
+    p.velocitySensitivity = 0.5f;
     return p;
 }
 
@@ -99,6 +107,7 @@ Patch bass() {
     op(p, 1).envelope = EnvelopeShape::adsr(0.001f, 0.9f, 0.5f, 0.08f);
     op(p, 2).level = 89.0f;
     op(p, 2).envelope = EnvelopeShape::adsr(0.001f, 0.25f, 0.25f, 0.08f);
+    op(p, 2).velocityToLevel = 0.6f; // harder = more bite
     op(p, 3).coarse = 0.5f;
     op(p, 3).level = 92.0f;
     op(p, 3).envelope = EnvelopeShape::adsr(0.001f, 1.5f, 0.8f, 0.08f);
@@ -115,6 +124,18 @@ Patch feedbackLead() {
     op(p, 6).out = 100.0f;
     op(p, 6).level = 99.0f;
     op(p, 6).envelope = EnvelopeShape::adsr(0.01f, 0.5f, 0.85f, 0.25f);
+    return p;
+}
+
+// A deliberately aliasing-prone patch: a 1:1 pair at full index, played
+// high. Compare a render at 1x with one at 4x or 8x.
+Patch bright() {
+    Patch p = base(1, 0.0f);
+    op(p, 1).level = 99.0f;
+    op(p, 1).envelope = EnvelopeShape::adsr(0.005f, 2.0f, 0.6f, 0.3f);
+    op(p, 2).level = 99.0f;
+    op(p, 2).coarse = 2.0f;
+    op(p, 2).envelope = EnvelopeShape::adsr(0.005f, 4.0f, 0.8f, 0.3f);
     return p;
 }
 
@@ -149,6 +170,10 @@ std::vector<Demo> demos() {
          {{0.0, 0.4, 60, 1.0f}, {0.5, 0.4, 63, 1.0f}, {1.0, 0.4, 67, 1.0f}, {1.5, 0.9, 70, 1.0f},
           {2.5, 1.2, 72, 1.0f}},
          4.5},
+        {"bright", "Full-index 1:2 pair played high: listen for aliasing at 1x vs 4x", bright,
+         {{0.0, 0.5, 84, 1.0f}, {0.6, 0.5, 88, 1.0f}, {1.2, 0.5, 91, 1.0f}, {1.8, 0.5, 96, 1.0f},
+          {2.4, 1.2, 100, 1.0f}},
+         4.0},
     };
 }
 
@@ -196,7 +221,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc < 3) {
-        std::fprintf(stderr, "usage: %s <patch> out.wav   (patches: --list)\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <patch> out.wav [oversampling 1|2|4|8]   (patches: --list)\n", argv[0]);
         return 1;
     }
     const Demo* demo = nullptr;
@@ -209,8 +234,10 @@ int main(int argc, char** argv) {
     }
 
     Synth synth;
+    Patch patch = demo->make();
+    patch.oversampling = argc > 3 ? std::atoi(argv[3]) : 4;
     synth.prepare(kSampleRate);
-    synth.setPatch(demo->make());
+    synth.setPatch(patch);
 
     struct Event {
         long sample;
@@ -250,6 +277,7 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "could not write %s\n", argv[2]);
         return 1;
     }
-    std::printf("wrote %s (%.1f s, peak %.2f)\n", argv[2], demo->length, peak);
+    std::printf("wrote %s (%.1f s, %dx oversampling, peak %.2f)\n", argv[2], demo->length, synth.getOversampling(),
+                peak);
     return 0;
 }

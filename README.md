@@ -4,7 +4,7 @@ An FM-focused synth plugin (VST3 / AU / Standalone), built with JUCE.
 
 סינט FM: מנוע של 6 אופרטורי Phase Modulation עם מטריצה מלאה, ושרשרת עיבוד מודרנית אחריו.
 
-Status: early development (milestone 3 of the v1 spec: the full engine with a generic JUCE editor).
+Status: early development (milestone 4 of the v1 spec: key scaling, velocity and oversampling, with a generic JUCE editor).
 
 ## What works now
 
@@ -13,6 +13,8 @@ Status: early development (milestone 3 of the v1 spec: the full engine with a ge
 - The 32 DX7 algorithms, or "Custom" to set the matrix by hand.
 - A multi-stage envelope per operator (up to 8 points, sustain point, loop, curves). The plugin exposes it as ADSR for now.
 - 1–32 voices, voice stealing (oldest released, then quietest), sustain pedal, pitch bend.
+- Per-operator key scaling (breakpoint, left/right depth and curve), rate scaling, velocity to level and to attack.
+- Oversampling 1x/2x/4x/8x (default 2x live, 4x when the host renders), with polyphase halfband IIR decimation.
 - Click-free parameter changes (10 ms smoothing on levels, Out, pan and the matrix).
 
 ## Layout
@@ -22,7 +24,7 @@ Status: early development (milestone 3 of the v1 spec: the full engine with a ge
 | `engine/` | The sound engine. Plain C++20, no JUCE dependency. |
 | `plugin/` | The JUCE plugin wrapper (parameters, MIDI, state). |
 | `tests/` | Unit tests (Catch2). |
-| `tools/` | `fmsynth_render`: renders a demo phrase to a WAV file (`fmsynth_render --list`, then `fmsynth_render bell bell.wav`). |
+| `tools/` | `fmsynth_render`: renders a demo phrase to a WAV file (`fmsynth_render --list`, then `fmsynth_render bell bell.wav [oversampling]`). |
 
 ## Build
 

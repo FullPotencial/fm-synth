@@ -7,7 +7,7 @@ FMSynthProcessor::FMSynthProcessor()
 
 void FMSynthProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
     synth.prepare(sampleRate);
-    bindings.readInto(patch);
+    bindings.readInto(patch, isNonRealtime());
     synth.setPatch(patch);
     leftBuffer.assign(static_cast<size_t>(samplesPerBlock), 0.0f);
     rightBuffer.assign(static_cast<size_t>(samplesPerBlock), 0.0f);
@@ -48,7 +48,7 @@ void FMSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         rightBuffer.resize(static_cast<size_t>(numSamples));
     }
 
-    bindings.readInto(patch);
+    bindings.readInto(patch, isNonRealtime());
     synth.setPatch(patch);
 
     // Render between MIDI events so notes start on the right sample.
