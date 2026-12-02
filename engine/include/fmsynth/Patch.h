@@ -2,6 +2,7 @@
 
 #include "fmsynth/Effects.h"
 #include "fmsynth/Envelope.h"
+#include "fmsynth/Modulation.h"
 #include "fmsynth/Operator.h"
 #include "fmsynth/VoiceFx.h"
 
@@ -100,6 +101,7 @@ struct Patch {
     DriveParams drive{};
     FilterParams filter{};
     EffectsParams effects{};
+    ModulationParams modulation{};
 
     float volume = 1.0f;              // linear output gain
     float velocitySensitivity = 1.0f; // 0..1

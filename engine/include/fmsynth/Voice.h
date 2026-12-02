@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fmsynth/Envelope.h"
+#include "fmsynth/Modulation.h"
 #include "fmsynth/Operator.h"
 #include "fmsynth/Patch.h"
 #include "fmsynth/VoiceFx.h"
@@ -31,6 +32,34 @@ struct VoiceFrame {
     bool filterSteep = false;
     DriveType driveType = DriveType::SoftClip;
     FilterMode filterMode = FilterMode::LowPass;
+
+    // Unsmoothed bases that modulation needs to recompute from.
+    std::array<float, kNumOperators> pan{};     // -1..1
+    std::array<float, kNumOperators> outGain{}; // linear
+    float driveAmount = 0.0f;                   // 0..1
+
+    // Modulation: the active slots, compacted, and the global sources.
+    std::array<ModSlot, kMaxModSlots> slots{};
+    int numSlots = 0;
+    std::array<LfoParams, 2> lfoParams{}; // per-voice LFO 1 and 2
+    std::array<float, 2> lfoHz{};
+    float lfo3 = 0.0f;
+    std::array<float, 4> macros{};
+    float modWheel = 0.0f;
+    float aftertouch = 0.0f; // channel pressure (non-MPE)
+    float slide = 0.0f;      // CC74 (non-MPE)
+    float pitchBend = 0.0f;  // -1..1, the global wheel
+    bool mpe = false;
+    float mpeBendRange = 48.0f;
+};
+
+// What a voice needs to know about the note beyond pitch and velocity.
+struct NoteContext {
+    int channel = 1;                   // MIDI channel 1..16
+    std::array<float, 2> lfoPhase{};   // free-running phases for non-retriggered LFOs
+    float mpeBend = 0.0f;              // per-channel state at note on (MPE)
+    float mpePressure = 0.0f;
+    float mpeSlide = 0.0f;
 };
 
 // One note: six operators, each with its own envelope, wired by the matrix.
@@ -39,7 +68,13 @@ public:
     void prepare(double sampleRate) noexcept;
 
     void start(int midiNote, float velocity, const Patch& patch, double pitchBendSemitones,
-               std::uint64_t order, std::uint32_t randomSeed) noexcept;
+               std::uint64_t order, std::uint32_t randomSeed, const NoteContext& context = {}) noexcept;
+
+    // Per-note expression (MPE, or poly aftertouch for pressure).
+    int getChannel() const noexcept { return channel; }
+    void setMpeBend(float amount) noexcept { mpeBend = amount; }
+    void setPressure(float amount) noexcept { pressure = amount; }
+    void setSlide(float amount) noexcept { slide = amount; }
     void release(std::uint64_t order) noexcept; // key up (or pedal up)
     void kill() noexcept;                       // silence at once
     // Key went up while the sustain pedal is down: keep sounding until
@@ -81,6 +116,27 @@ private:
     float filterKeyOctaves = 0.0f;  // key tracking offset, fixed at note on
     float filterEnvOctaves = 0.0f;  // envelope depth in octaves
     float internalRate = 48000.0f;
+
+    // Modulation
+    void computeModulation(const VoiceFrame& frame) noexcept;
+    void applyPitchModulation() noexcept;
+
+    std::array<Lfo, 2> lfos{};
+    std::array<Envelope, 2> modEnvelopes{};
+    std::array<float, kNumModDests> mod{}; // this sample's destination offsets
+    bool hasMod = false;
+    std::array<double, kNumOperators> baseHz{};
+    float appliedPitchSemitones = 0.0f;
+    std::array<float, kNumOperators> appliedRatio{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    int controlCounter = 0;
+    float velocityValue = 0.0f;
+    float randomValue = 0.0f;
+    int channel = 1;
+    float mpeBend = 0.0f;
+    float pressure = 0.0f;
+    float slide = 0.0f;
+    bool mpeMode = false;
+    float mpeBendRange = 48.0f;
     bool active = false;
     bool keyDown = false;
     bool sustained = false; // held by the pedal after the key went up

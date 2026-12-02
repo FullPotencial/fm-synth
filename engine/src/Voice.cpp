@@ -30,6 +30,10 @@ void Voice::prepare(double newSampleRate) noexcept {
     for (auto& env : envelopes)
         env.setSampleRate(sampleRate);
     filterEnvelope.setSampleRate(sampleRate);
+    for (auto& e : modEnvelopes)
+        e.setSampleRate(sampleRate);
+    for (auto& l : lfos)
+        l.setSampleRate(static_cast<float>(sampleRate));
     internalRate = static_cast<float>(sampleRate);
     dcCoeff = static_cast<float>(1.0 - 2.0 * std::numbers::pi * kDcCutoffHz / sampleRate);
     kill();
@@ -39,6 +43,8 @@ void Voice::setEnvelopes(const Patch& patch) noexcept {
     for (int i = 0; i < kNumOperators; ++i)
         envelopes[static_cast<size_t>(i)].setShape(patch.ops[static_cast<size_t>(i)].envelope);
     filterEnvelope.setShape(patch.filter.envelope);
+    for (size_t i = 0; i < modEnvelopes.size(); ++i)
+        modEnvelopes[i].setShape(patch.modulation.envelopes[i]);
     filterEnvOctaves = std::clamp(patch.filter.envelopeAmount, -1.0f, 1.0f) * kFilterEnvelopeOctaves;
 }
 
@@ -51,14 +57,29 @@ void Voice::updatePitch(const Patch& patch, double pitchBendSemitones) noexcept 
         double hz = p.fixed ? static_cast<double>(p.fixedHz)
                             : base * p.coarse * (1.0 + static_cast<double>(p.fine));
         hz = hz * std::pow(2.0, p.detuneCents / 1200.0) + p.detuneHz;
-        ops[static_cast<size_t>(i)].setFrequency(hz);
+        baseHz[static_cast<size_t>(i)] = hz;
+        ops[static_cast<size_t>(i)].setFrequency(hz * std::exp2(appliedPitchSemitones / 12.0f) *
+                                                 appliedRatio[static_cast<size_t>(i)]);
         ops[static_cast<size_t>(i)].setWaveform(p.waveform);
     }
 }
 
 void Voice::start(int midiNote, float velocity, const Patch& patch, double pitchBendSemitones,
-                  std::uint64_t order, std::uint32_t randomSeed) noexcept {
+                  std::uint64_t order, std::uint32_t randomSeed, const NoteContext& context) noexcept {
     const bool wasActive = active;
+    // Modulation state for the new note; pitch modulation restarts neutral.
+    appliedPitchSemitones = 0.0f;
+    appliedRatio.fill(1.0f);
+    mod.fill(0.0f);
+    hasMod = false;
+    controlCounter = 0;
+    channel = context.channel;
+    mpeBend = context.mpeBend;
+    pressure = context.mpePressure;
+    slide = context.mpeSlide;
+    mpeMode = patch.modulation.mpe;
+    mpeBendRange = patch.modulation.mpeBendRange;
+    velocityValue = velocity;
     note = midiNote;
     keyDown = true;
     sustained = false;
@@ -95,6 +116,15 @@ void Voice::start(int midiNote, float velocity, const Patch& patch, double pitch
     }
     filterKeyOctaves = std::clamp(patch.filter.keyTrack, 0.0f, 1.0f) * static_cast<float>(midiNote - 60) / 12.0f;
     filterEnvelope.gateOn();
+    for (auto& e : modEnvelopes)
+        e.gateOn();
+    randomValue = static_cast<float>(nextRandom(random)) / 2147483648.0f - 1.0f;
+    for (size_t k = 0; k < lfos.size(); ++k) {
+        const auto& lp = patch.modulation.lfos[k];
+        lfos[k].start(true, lp.retrigger ? 0.0f : context.lfoPhase[k], nextRandom(random));
+    }
+    if (mpeMode && mpeBend != 0.0f)
+        applyPitchModulation();
     if (!wasActive) {
         for (auto& f : filterLeft)
             f.reset();
@@ -116,6 +146,8 @@ void Voice::release(std::uint64_t order) noexcept {
     for (auto& env : envelopes)
         env.gateOff();
     filterEnvelope.gateOff();
+    for (auto& e : modEnvelopes)
+        e.gateOff();
 }
 
 void Voice::holdForSustain() noexcept {
@@ -129,6 +161,8 @@ void Voice::kill() noexcept {
     for (auto& env : envelopes)
         env.reset();
     filterEnvelope.reset();
+    for (auto& e : modEnvelopes)
+        e.reset();
     active = false;
     keyDown = false;
     sustained = false;
@@ -136,9 +170,69 @@ void Voice::kill() noexcept {
     loudness = 0.0f;
 }
 
+void Voice::computeModulation(const VoiceFrame& frame) noexcept {
+    std::array<float, kNumModSources> src{};
+    src[static_cast<size_t>(ModSource::Lfo1)] = lfos[0].process(frame.lfoParams[0], frame.lfoHz[0]);
+    src[static_cast<size_t>(ModSource::Lfo2)] = lfos[1].process(frame.lfoParams[1], frame.lfoHz[1]);
+    src[static_cast<size_t>(ModSource::Lfo3)] = frame.lfo3;
+    src[static_cast<size_t>(ModSource::ModEnv1)] = modEnvelopes[0].process();
+    src[static_cast<size_t>(ModSource::ModEnv2)] = modEnvelopes[1].process();
+    for (size_t m = 0; m < 4; ++m)
+        src[static_cast<size_t>(ModSource::Macro1) + m] = frame.macros[m];
+    src[static_cast<size_t>(ModSource::Velocity)] = velocityValue;
+    src[static_cast<size_t>(ModSource::KeyTrack)] = std::clamp(static_cast<float>(note - 60) / 60.0f, -1.0f, 1.0f);
+    src[static_cast<size_t>(ModSource::ModWheel)] = frame.modWheel;
+    src[static_cast<size_t>(ModSource::Aftertouch)] = std::max(frame.aftertouch, pressure);
+    src[static_cast<size_t>(ModSource::PitchBend)] = mpeMode ? mpeBend : frame.pitchBend;
+    src[static_cast<size_t>(ModSource::Slide)] = mpeMode ? slide : frame.slide;
+    src[static_cast<size_t>(ModSource::Random)] = randomValue;
+
+    mod.fill(0.0f);
+    for (int k = 0; k < frame.numSlots; ++k) {
+        const ModSlot& slot = frame.slots[static_cast<size_t>(k)];
+        float v = src[static_cast<size_t>(slot.source)] * slot.amount;
+        if (slot.via != ModSource::None)
+            v *= src[static_cast<size_t>(slot.via)];
+        mod[static_cast<size_t>(slot.dest)] += v;
+    }
+    hasMod = true;
+}
+
+void Voice::applyPitchModulation() noexcept {
+    float semis = mod[static_cast<size_t>(ModDest::Pitch)] * kModPitchSemitones;
+    if (mpeMode)
+        semis += mpeBend * mpeBendRange;
+    bool changed = semis != appliedPitchSemitones;
+    appliedPitchSemitones = semis;
+    for (int i = 0; i < kNumOperators; ++i) {
+        const float ratio = std::max(0.0f, 1.0f + mod[static_cast<size_t>(opRatioDest(i))]);
+        changed = changed || ratio != appliedRatio[static_cast<size_t>(i)];
+        appliedRatio[static_cast<size_t>(i)] = ratio;
+    }
+    if (!changed)
+        return;
+    const double pitchMult = std::exp2(static_cast<double>(semis) / 12.0);
+    for (size_t i = 0; i < ops.size(); ++i)
+        ops[i].setFrequency(baseHz[i] * pitchMult * appliedRatio[i]);
+}
+
 void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept {
     if (!active)
         return;
+
+    // Modulation: sources every sample; pitch and ratio every 32 samples,
+    // which is far below what the ear can hear as steps.
+    if (frame.numSlots > 0)
+        computeModulation(frame);
+    else if (hasMod) {
+        mod.fill(0.0f);
+        hasMod = false;
+    }
+    if (++controlCounter >= 32) {
+        controlCounter = 0;
+        if (hasMod || mpeMode || appliedPitchSemitones != 0.0f)
+            applyPitchModulation();
+    }
 
     // Operators run from 6 down to 1. An operator that is modulated by one
     // that already ran this sample hears its current output; otherwise
@@ -149,7 +243,14 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         float pm = 0.0f;
         for (int j = 0; j < kNumOperators; ++j) {
             const auto uj = static_cast<size_t>(j);
-            const float amount = row[uj];
+            float amount = row[uj];
+            if (hasMod) {
+                const float m = mod[static_cast<size_t>(matrixDest(i, j))];
+                if (m != 0.0f) {
+                    const float scale = i == j ? kMaxFeedback : kMaxModulationIndex;
+                    amount = std::clamp(amount + m * scale, 0.0f, scale);
+                }
+            }
             if (amount == 0.0f)
                 continue;
             if (j == i)
@@ -159,7 +260,13 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         }
         const float env = envelopes[ui].process();
         // Key scaling and velocity can push an operator up, but never past Level 100.
-        const float gain = std::min(frame.levelGain[ui] * noteGain[ui], 1.0f);
+        float gain = frame.levelGain[ui] * noteGain[ui];
+        if (hasMod) {
+            const float m = mod[static_cast<size_t>(opLevelDest(i))];
+            if (m != 0.0f) // +-100 Level steps of 0.75 dB
+                gain *= std::pow(10.0f, m * 3.75f);
+        }
+        gain = std::min(gain, 1.0f);
         current[ui] = ops[ui].process(pm) * env * gain;
     }
 
@@ -170,8 +277,16 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
     bool anyRunning = false;
     for (int i = 0; i < kNumOperators; ++i) {
         const auto ui = static_cast<size_t>(i);
-        l += current[ui] * frame.outLeft[ui];
-        r += current[ui] * frame.outRight[ui];
+        const float panMod = hasMod ? mod[static_cast<size_t>(opPanDest(i))] : 0.0f;
+        if (panMod != 0.0f) {
+            const float pan = std::clamp(frame.pan[ui] + panMod * 2.0f, -1.0f, 1.0f);
+            const float angle = (pan + 1.0f) * std::numbers::pi_v<float> * 0.25f;
+            l += current[ui] * frame.outGain[ui] * std::cos(angle) * std::numbers::sqrt2_v<float>;
+            r += current[ui] * frame.outGain[ui] * std::sin(angle) * std::numbers::sqrt2_v<float>;
+        } else {
+            l += current[ui] * frame.outLeft[ui];
+            r += current[ui] * frame.outRight[ui];
+        }
         previous2[ui] = previous[ui];
         previous[ui] = current[ui];
         const bool running = envelopes[ui].isActive();
@@ -184,16 +299,22 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
     loudness = level;
 
     // Voice chain: Drive -> Filter -> Amp.
+    const auto modAt = [this](ModDest d) { return hasMod ? mod[static_cast<size_t>(d)] : 0.0f; };
     if (frame.driveEnabled) {
-        const float wet = frame.driveMix;
-        l += wet * (applyDrive(frame.driveType, l, frame.driveGain) - l);
-        r += wet * (applyDrive(frame.driveType, r, frame.driveGain) - r);
+        float driveGain = frame.driveGain;
+        if (const float m = modAt(ModDest::DriveAmount); m != 0.0f)
+            driveGain = std::pow(10.0f, std::clamp(frame.driveAmount + m, 0.0f, 1.0f) * kMaxDriveDb / 20.0f);
+        const float wet = std::clamp(frame.driveMix + modAt(ModDest::DriveMix), 0.0f, 1.0f);
+        l += wet * (applyDrive(frame.driveType, l, driveGain) - l);
+        r += wet * (applyDrive(frame.driveType, r, driveGain) - r);
     }
     const float filterEnv = filterEnvelope.process();
     if (frame.filterEnabled) {
-        const float octaves = frame.cutoffOctaves + filterKeyOctaves + filterEnvOctaves * filterEnv;
+        const float octaves = frame.cutoffOctaves + filterKeyOctaves + filterEnvOctaves * filterEnv +
+                              modAt(ModDest::FilterCutoff) * kModCutoffOctaves;
         const float cutoff = std::exp2(std::clamp(octaves, 4.0f, 15.0f)); // 16 Hz .. 32 kHz
-        filterLeft[0].setCoefficients(cutoff, frame.resonance, internalRate);
+        const float resonance = std::clamp(frame.resonance + modAt(ModDest::FilterResonance), 0.0f, 1.0f);
+        filterLeft[0].setCoefficients(cutoff, resonance, internalRate);
         filterRight[0].copyCoefficients(filterLeft[0]);
         l = filterLeft[0].process(l, frame.filterMode);
         r = filterRight[0].process(r, frame.filterMode);
@@ -205,8 +326,11 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         }
     }
 
-    l *= velocityGain * frame.outputGain;
-    r *= velocityGain * frame.outputGain;
+    float amp = velocityGain * frame.outputGain;
+    if (const float m = modAt(ModDest::Volume); m != 0.0f)
+        amp *= std::pow(10.0f, m * kModVolumeDb / 20.0f);
+    l *= amp;
+    r *= amp;
     // DC blocker: some waveforms and strong feedback push the signal off zero.
     dcOutL = l - dcInL + dcCoeff * dcOutL;
     dcInL = l;

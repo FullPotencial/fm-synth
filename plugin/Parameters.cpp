@@ -108,6 +108,72 @@ void addVoiceChainAndEffects(juce::AudioProcessorValueTreeState::ParameterLayout
     addFloat(*eq, "eq_high_gain", "EQ High Gain", -18.0f, 18.0f, 0.1f, 0.0f, "dB");
     layout.add(std::move(eq));
 }
+juce::String lfoId(int n, const char* name) { return "lfo" + juce::String(n) + "_" + name; }
+juce::String menvId(int n, const char* name) { return "menv" + juce::String(n) + "_" + name; }
+juce::String slotId(int n, const char* name) { return "mod" + juce::String(n) + "_" + name; }
+
+juce::StringArray sourceNames() {
+    juce::StringArray names;
+    for (int i = 0; i < fmsynth::kNumModSources; ++i)
+        names.add(fmsynth::modSourceName(static_cast<fmsynth::ModSource>(i)));
+    return names;
+}
+
+juce::StringArray destNames() {
+    juce::StringArray names;
+    char buffer[32];
+    for (int i = 0; i < fmsynth::kNumModDests; ++i) {
+        fmsynth::modDestName(static_cast<fmsynth::ModDest>(i), buffer, static_cast<int>(sizeof(buffer)));
+        names.add(buffer);
+    }
+    return names;
+}
+
+void addModulation(juce::AudioProcessorValueTreeState::ParameterLayout& layout) {
+    using namespace juce;
+    // Choice lists are saved by index: only ever append to them.
+    const StringArray shapes{"Sine", "Triangle", "Saw", "Square", "Sample & Hold", "Smooth Random"};
+    const StringArray syncs{"Off", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars"};
+    for (int n = 1; n <= 3; ++n) {
+        const String name = "LFO " + String(n) + (n == 3 ? " (Global)" : "");
+        auto g = std::make_unique<AudioProcessorParameterGroup>("lfo" + String(n), name, " | ");
+        addChoice(*g, lfoId(n, "shape"), name + " Shape", shapes, 0);
+        addFloat(*g, lfoId(n, "rate"), name + " Rate", 0.01f, 50.0f, 0.001f, 2.0f, "Hz", 2.0f);
+        addChoice(*g, lfoId(n, "sync"), name + " Sync", syncs, 0);
+        addFloat(*g, lfoId(n, "delay"), name + " Delay", 0.0f, 10.0f, 0.001f, 0.0f, "s", 1.0f);
+        addFloat(*g, lfoId(n, "fade"), name + " Fade In", 0.0f, 10.0f, 0.001f, 0.0f, "s", 1.0f);
+        if (n < 3)
+            addBool(*g, lfoId(n, "retrig"), name + " Retrigger", true);
+        layout.add(std::move(g));
+    }
+    for (int n = 1; n <= 2; ++n) {
+        const String name = "Mod Env " + String(n);
+        auto g = std::make_unique<AudioProcessorParameterGroup>("menv" + String(n), name, " | ");
+        addFloat(*g, menvId(n, "attack"), name + " Attack", 0.0f, 30.0f, 0.0001f, 0.01f, "s", 0.5f);
+        addFloat(*g, menvId(n, "decay"), name + " Decay", 0.0f, 30.0f, 0.0001f, 0.5f, "s", 0.5f);
+        addFloat(*g, menvId(n, "sustain"), name + " Sustain", 0.0f, 100.0f, 0.1f, 0.0f, "%");
+        addFloat(*g, menvId(n, "release"), name + " Release", 0.0f, 30.0f, 0.0001f, 0.3f, "s", 0.5f);
+        layout.add(std::move(g));
+    }
+    auto macros = std::make_unique<AudioProcessorParameterGroup>("macros", "Macros", " | ");
+    for (int n = 1; n <= 4; ++n)
+        addFloat(*macros, "macro" + String(n), "Macro " + String(n), 0.0f, 100.0f, 0.1f, 0.0f, "%");
+    addBool(*macros, "mpe_on", "MPE", false);
+    addFloat(*macros, "mpe_bend_range", "MPE Bend Range", 1.0f, 96.0f, 1.0f, 48.0f, "st");
+    layout.add(std::move(macros));
+
+    const auto sources = sourceNames();
+    const auto dests = destNames();
+    auto slots = std::make_unique<AudioProcessorParameterGroup>("matrix_mod", "Mod Matrix", " | ");
+    for (int n = 1; n <= fmsynth::kMaxModSlots; ++n) {
+        const String name = "Mod " + String(n);
+        addChoice(*slots, slotId(n, "source"), name + " Source", sources, 0);
+        addChoice(*slots, slotId(n, "dest"), name + " Destination", dests, 0);
+        addFloat(*slots, slotId(n, "amount"), name + " Amount", -100.0f, 100.0f, 0.1f, 0.0f, "%");
+        addChoice(*slots, slotId(n, "via"), name + " Via", sources, 0);
+    }
+    layout.add(std::move(slots));
+}
 } // namespace
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
@@ -243,6 +309,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         }
     layout.add(std::move(matrixGroup));
     addVoiceChainAndEffects(layout);
+    addModulation(layout);
     return layout;
 }
 
@@ -257,6 +324,33 @@ Bindings::Bindings(juce::AudioProcessorValueTreeState& s) {
     oversamplingRender = get(s, "oversampling_render");
     for (size_t i = 0; i < chain.size(); ++i)
         chain[i] = get(s, kChainIds[i]);
+    for (int n = 1; n <= 3; ++n) {
+        auto& l = lfos[static_cast<size_t>(n - 1)];
+        l.shape = get(s, lfoId(n, "shape"));
+        l.rate = get(s, lfoId(n, "rate"));
+        l.sync = get(s, lfoId(n, "sync"));
+        l.delay = get(s, lfoId(n, "delay"));
+        l.fade = get(s, lfoId(n, "fade"));
+        l.retrig = n < 3 ? get(s, lfoId(n, "retrig")) : nullptr;
+    }
+    for (int n = 1; n <= 2; ++n) {
+        auto& e = modEnvs[static_cast<size_t>(n - 1)];
+        e.attack = get(s, menvId(n, "attack"));
+        e.decay = get(s, menvId(n, "decay"));
+        e.sustain = get(s, menvId(n, "sustain"));
+        e.release = get(s, menvId(n, "release"));
+    }
+    for (int n = 1; n <= 4; ++n)
+        macros[static_cast<size_t>(n - 1)] = get(s, "macro" + juce::String(n));
+    mpeOn = get(s, "mpe_on");
+    mpeBendRange = get(s, "mpe_bend_range");
+    for (int n = 1; n <= fmsynth::kMaxModSlots; ++n) {
+        auto& slot = slots[static_cast<size_t>(n - 1)];
+        slot.source = get(s, slotId(n, "source"));
+        slot.dest = get(s, slotId(n, "dest"));
+        slot.amount = get(s, slotId(n, "amount"));
+        slot.via = get(s, slotId(n, "via"));
+    }
     for (int op = 1; op <= fmsynth::kNumOperators; ++op) {
         auto& o = ops[static_cast<size_t>(op - 1)];
         o.coarse = get(s, opId(op, "coarse"));
@@ -386,6 +480,38 @@ void Bindings::readInto(fmsynth::Patch& patch, bool offline) const {
     fx.eq.midQ = v(EqMidQ);
     fx.eq.highFreq = v(EqHighFreq);
     fx.eq.highGainDb = v(EqHighGain);
+
+    auto& m = patch.modulation;
+    const auto choice = [](const std::atomic<float>* p, int count) {
+        return juce::jlimit(0, count - 1, juce::roundToInt(p->load()));
+    };
+    for (size_t k = 0; k < lfos.size(); ++k) {
+        const auto& l = lfos[k];
+        auto& out = m.lfos[k];
+        out.shape = static_cast<fmsynth::LfoShape>(choice(l.shape, 6));
+        out.rateHz = l.rate->load();
+        out.sync = static_cast<fmsynth::LfoSync>(choice(l.sync, 8));
+        out.delay = l.delay->load();
+        out.fade = l.fade->load();
+        out.retrigger = l.retrig == nullptr || l.retrig->load() >= 0.5f;
+    }
+    for (size_t k = 0; k < modEnvs.size(); ++k) {
+        const auto& e = modEnvs[k];
+        m.envelopes[k] = fmsynth::EnvelopeShape::adsr(e.attack->load(), e.decay->load(), e.sustain->load() / 100.0f,
+                                                      e.release->load());
+    }
+    for (size_t k = 0; k < macros.size(); ++k)
+        m.macros[k] = macros[k]->load() / 100.0f;
+    m.mpe = mpeOn->load() >= 0.5f;
+    m.mpeBendRange = mpeBendRange->load();
+    for (size_t k = 0; k < slots.size(); ++k) {
+        const auto& in = slots[k];
+        auto& out = m.slots[k];
+        out.source = static_cast<fmsynth::ModSource>(choice(in.source, fmsynth::kNumModSources));
+        out.dest = static_cast<fmsynth::ModDest>(choice(in.dest, fmsynth::kNumModDests));
+        out.amount = in.amount->load() / 100.0f;
+        out.via = static_cast<fmsynth::ModSource>(choice(in.via, fmsynth::kNumModSources));
+    }
 }
 
 } // namespace params

@@ -171,6 +171,68 @@ Patch bright() {
     return p;
 }
 
+// Wobble: the growl bass with the global LFO 3, synced to 1/8 notes, sweeping
+// the filter cutoff. Long notes so the wobble is easy to hear.
+Patch wobble() {
+    Patch p = growl();
+    p.effects.delay.enabled = false;
+    op(p, 1).envelope = EnvelopeShape::adsr(0.001f, 0.9f, 0.8f, 0.08f);
+    op(p, 2).envelope = EnvelopeShape::adsr(0.001f, 0.25f, 0.6f, 0.08f);
+    p.filter.envelopeAmount = 0.0f;
+    p.filter.cutoff = 400.0f;
+    auto& m = p.modulation;
+    m.lfos[2].shape = LfoShape::Sine;
+    m.lfos[2].sync = LfoSync::Eighth;
+    m.slots[0] = {ModSource::Lfo3, ModDest::FilterCutoff, 0.3f, ModSource::None};  // +-2.4 octaves
+    m.slots[1] = {ModSource::Lfo3, matrixDest(0, 1), 0.15f, ModSource::None};      // and the FM index
+    return p;
+}
+
+// Vibrato lead: the feedback lead with delayed vibrato (LFO 1 starts after
+// 0.35 s and fades in), while mod envelope 1 swells the feedback.
+Patch vibratoLead() {
+    Patch p = feedbackLead();
+    op(p, 6).envelope = EnvelopeShape::adsr(0.03f, 0.5f, 0.9f, 0.4f);
+    auto& m = p.modulation;
+    m.lfos[0].rateHz = 5.5f;
+    m.lfos[0].delay = 0.35f;
+    m.lfos[0].fade = 0.6f;
+    m.envelopes[0] = EnvelopeShape::adsr(1.2f, 1.0f, 1.0f, 0.4f);
+    m.slots[0] = {ModSource::Lfo1, ModDest::Pitch, 0.4f / kModPitchSemitones, ModSource::None}; // +-0.4 st
+    m.slots[1] = {ModSource::ModEnv1, matrixDest(5, 5), 0.25f, ModSource::None};
+    m.slots[2] = {ModSource::Velocity, ModDest::Volume, 0.25f, ModSource::None};
+    p.effects.reverb.enabled = true;
+    p.effects.reverb.mix = 0.2f;
+    return p;
+}
+
+// Moving pad: two detuned 1:1 pairs; slow LFOs pan the carriers apart and
+// drift the modulator ratios, so the chord keeps shifting.
+Patch movingPad() {
+    Patch p = base(5, 0.0f);
+    for (int c : {1, 3}) {
+        op(p, c).level = 90.0f;
+        op(p, c).envelope = EnvelopeShape::adsr(0.8f, 2.0f, 0.9f, 1.5f);
+        op(p, c + 1).level = 70.0f;
+        op(p, c + 1).envelope = EnvelopeShape::adsr(1.5f, 3.0f, 0.7f, 1.5f);
+    }
+    op(p, 3).detuneCents = 7.0f;
+    op(p, 4).coarse = 2.0f;
+    auto& m = p.modulation;
+    m.lfos[0] = {LfoShape::Triangle, 0.15f, LfoSync::Off, 0.0f, 0.0f, false};
+    m.lfos[1] = {LfoShape::SmoothRandom, 0.4f, LfoSync::Off, 0.0f, 0.0f, true};
+    m.slots[0] = {ModSource::Lfo1, opPanDest(0), 0.4f, ModSource::None};
+    m.slots[1] = {ModSource::Lfo1, opPanDest(2), -0.4f, ModSource::None};
+    m.slots[2] = {ModSource::Lfo2, opRatioDest(1), 0.004f, ModSource::None};
+    m.slots[3] = {ModSource::Lfo2, opLevelDest(3), 0.12f, ModSource::None};
+    m.slots[4] = {ModSource::KeyTrack, opLevelDest(1), -0.15f, ModSource::None};
+    p.effects.chorus.enabled = true;
+    p.effects.reverb.enabled = true;
+    p.effects.reverb.size = 0.8f;
+    p.effects.reverb.mix = 0.35f;
+    return p;
+}
+
 std::vector<NoteEvent> chord(double start, double dur, std::initializer_list<int> notes, float vel) {
     std::vector<NoteEvent> out;
     for (int n : notes)
@@ -207,6 +269,12 @@ std::vector<Demo> demos() {
          {{0.0, 0.4, 60, 1.0f}, {0.5, 0.4, 63, 1.0f}, {1.0, 0.4, 67, 1.0f}, {1.5, 0.9, 70, 1.0f},
           {2.5, 1.2, 72, 1.0f}},
          4.5},
+        {"wobble", "Bass with a tempo-synced LFO on filter cutoff and FM index", wobble,
+         {{0.0, 1.9, 36, 1.0f}, {2.0, 1.9, 39, 1.0f}, {4.0, 0.9, 34, 1.0f}, {5.0, 0.9, 31, 1.0f}}, 6.5},
+        {"vibrato", "Feedback lead with delayed vibrato and a feedback swell", vibratoLead,
+         {{0.0, 1.8, 67, 0.8f}, {2.0, 0.4, 70, 1.0f}, {2.5, 2.5, 72, 1.0f}}, 6.0},
+        {"pad", "Pad with slow LFOs on pan, ratio and level", movingPad,
+         concat({chord(0.0, 3.8, {48, 55, 64, 71}, 0.7f), chord(4.0, 4.0, {45, 52, 60, 67}, 0.7f)}), 11.0},
         {"bright", "Full-index 1:2 pair played high: listen for aliasing at 1x vs 4x", bright,
          {{0.0, 0.5, 84, 1.0f}, {0.6, 0.5, 88, 1.0f}, {1.2, 0.5, 91, 1.0f}, {1.8, 0.5, 96, 1.0f},
           {2.4, 1.2, 100, 1.0f}},

@@ -19,16 +19,25 @@ bool FMSynthProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const 
 }
 
 void FMSynthProcessor::handleMidi(const juce::MidiMessage& message) {
+    const int channel = message.getChannel();
     if (message.isNoteOn())
-        synth.noteOn(message.getNoteNumber(), message.getFloatVelocity());
+        synth.noteOn(message.getNoteNumber(), message.getFloatVelocity(), channel);
     else if (message.isNoteOff())
-        synth.noteOff(message.getNoteNumber());
+        synth.noteOff(message.getNoteNumber(), channel);
     else if (message.isSustainPedalOn())
         synth.setSustainPedal(true);
     else if (message.isSustainPedalOff())
         synth.setSustainPedal(false);
     else if (message.isPitchWheel())
-        synth.setPitchBend(static_cast<float>(message.getPitchWheelValue() - 8192) / 8192.0f);
+        synth.setPitchBend(static_cast<float>(message.getPitchWheelValue() - 8192) / 8192.0f, channel);
+    else if (message.isChannelPressure())
+        synth.setChannelPressure(static_cast<float>(message.getChannelPressureValue()) / 127.0f, channel);
+    else if (message.isAftertouch())
+        synth.setPolyPressure(message.getNoteNumber(), static_cast<float>(message.getAfterTouchValue()) / 127.0f);
+    else if (message.isControllerOfType(1))
+        synth.setModWheel(static_cast<float>(message.getControllerValue()) / 127.0f);
+    else if (message.isControllerOfType(74))
+        synth.setSlide(static_cast<float>(message.getControllerValue()) / 127.0f, channel);
     else if (message.isAllSoundOff())
         synth.allSoundOff();
     else if (message.isAllNotesOff())
