@@ -2,6 +2,7 @@ add_executable(fmsynth_tests
     AlgorithmTests.cpp
     EffectsTests.cpp
     EnvelopeTests.cpp
+    FilterTests.cpp
     ModulationTests.cpp
     OperatorTests.cpp
     OversamplerTests.cpp

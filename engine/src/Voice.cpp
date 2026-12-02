@@ -42,6 +42,11 @@ void Voice::prepare(double newSampleRate) noexcept {
     kill();
 }
 
+void Voice::allocate(double maxSampleRate) {
+    filterLeft.allocate(maxSampleRate);
+    filterRight.allocate(maxSampleRate);
+}
+
 void Voice::setEnvelopes(const Patch& patch) noexcept {
     for (int i = 0; i < kNumOperators; ++i)
         envelopes[static_cast<size_t>(i)].setShape(patch.ops[static_cast<size_t>(i)].envelope);
@@ -148,10 +153,8 @@ void Voice::start(int midiNote, float velocity, const Patch& patch, double pitch
     if (mpeMode && mpeBend != 0.0f)
         applyPitchModulation();
     if (!wasActive) {
-        for (auto& f : filterLeft)
-            f.reset();
-        for (auto& f : filterRight)
-            f.reset();
+        filterLeft.reset();
+        filterRight.reset();
         current.fill(0.0f);
         previous.fill(0.0f);
         previous2.fill(0.0f);
@@ -424,20 +427,16 @@ void Voice::render(const VoiceFrame& frame, float& left, float& right) noexcept 
         drive();
     const float filterEnv = filterEnvelope.process();
     if (frame.filterEnabled) {
-        const float octaves = frame.cutoffOctaves + filterKeyOctaves + filterEnvOctaves * filterEnv +
-                              modAt(ModDest::FilterCutoff) * kModCutoffOctaves;
+        float octaves = frame.cutoffOctaves + filterKeyOctaves + filterEnvOctaves * filterEnv +
+                        modAt(ModDest::FilterCutoff) * kModCutoffOctaves;
+        if (const float fm = std::clamp(frame.filterFm + modAt(ModDest::FilterFm), 0.0f, 1.0f); fm > 0.0f)
+            octaves += fm * kFilterFmOctaves * current[frame.filterFmSource];
         const float cutoff = std::exp2(std::clamp(octaves, 4.0f, 15.0f)); // 16 Hz .. 32 kHz
         const float resonance = std::clamp(frame.resonance + modAt(ModDest::FilterResonance), 0.0f, 1.0f);
-        filterLeft[0].setCoefficients(cutoff, resonance, internalRate);
-        filterRight[0].copyCoefficients(filterLeft[0]);
-        l = filterLeft[0].process(l, frame.filterMode);
-        r = filterRight[0].process(r, frame.filterMode);
-        if (frame.filterSteep) {
-            filterLeft[1].copyCoefficients(filterLeft[0]);
-            filterRight[1].copyCoefficients(filterLeft[0]);
-            l = filterLeft[1].process(l, frame.filterMode);
-            r = filterRight[1].process(r, frame.filterMode);
-        }
+        filterLeft.setup(frame.filterType, frame.filterMode, frame.filterSteep, cutoff, resonance, internalRate);
+        filterRight.copySetup(filterLeft);
+        l = filterLeft.process(l);
+        r = filterRight.process(r);
     }
     if (frame.drivePostFilter)
         drive();

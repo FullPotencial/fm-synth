@@ -15,7 +15,9 @@ Status: early development (milestone 5 of the v1 spec: the voice chain and effec
 - 1–32 voices, voice stealing (oldest released, then quietest), sustain pedal, pitch bend.
 - Per-operator key scaling (breakpoint, left/right depth and curve), rate scaling, velocity to level and to attack.
 - Oversampling 1x/2x/4x/8x (default 2x live, 4x when the host renders), with polyphase halfband IIR decimation.
-- Per voice: Drive (soft clip or wavefolder) and a zero-delay-feedback SVF filter (LP/BP/HP/Notch, 12 or 24 dB) with its own envelope and key tracking. Both off by default.
+- Per voice: Drive (soft clip or wavefolder) and a filter with its own envelope and key tracking. Both off by default. Filter models: SVF (12 or 24 dB), Ladder (24 dB transistor ladder with saturating feedback), Diode (18 dB acid-style diode ladder), Comb (tuned to the cutoff, metallic) and Formant (vowels A-E-I-O-U swept by the cutoff), each with LP/BP/HP/Notch.
+- Filter FM: any operator can modulate the cutoff at audio rate (up to 4 octaves), also a modulation destination.
+- Filter page: pick the model, see the real response curve, and drag the dot to set cutoff and resonance.
 - Global effects in fixed order: Chorus, Delay (free or tempo-synced, ping-pong), Reverb (8-line FDN), 3-band EQ. All off by default.
 - Click-free parameter changes (10 ms smoothing on levels, Out, pan and the matrix).
 - Voice modes Poly, Mono and Legato with last-note priority and glide on overlapping notes (303-style slide), unison up to 8 voices with detune and stereo spread, and Drive before or after the filter (after = the acid order). A sounding voice that restarts fades its old output out over 2 ms, so fast rolling basslines do not click.

@@ -19,6 +19,7 @@ target_sources(FMSynthPlugin PRIVATE
     PluginEditor.cpp
     PluginProcessor.cpp
     ui/OscPage.cpp
+    ui/FilterPage.cpp
     ui/Scope.cpp
     ui/AlgorithmView.cpp
     ui/Pages.cpp

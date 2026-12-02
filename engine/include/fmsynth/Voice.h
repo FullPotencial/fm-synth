@@ -31,6 +31,9 @@ struct VoiceFrame {
     bool drivePostFilter = false;
     bool filterEnabled = false;
     bool filterSteep = false;
+    FilterType filterType = FilterType::Svf;
+    float filterFm = 0.0f;          // 0..1, smoothed
+    std::uint8_t filterFmSource = 0;
     DriveType driveType = DriveType::SoftClip;
     FilterMode filterMode = FilterMode::LowPass;
 
@@ -81,6 +84,8 @@ struct NoteContext {
 class Voice {
 public:
     void prepare(double sampleRate) noexcept;
+    // Allocates the comb filter's delay for internal rates up to maxSampleRate.
+    void allocate(double maxSampleRate);
 
     void start(int midiNote, float velocity, const Patch& patch, double pitchBendSemitones,
                std::uint64_t order, std::uint32_t randomSeed, const NoteContext& context = {}) noexcept;
@@ -135,8 +140,7 @@ private:
     std::array<float, kNumOperators> noteGain{};
 
     Envelope filterEnvelope;
-    std::array<SvfFilter, 2> filterLeft{}; // two stages for 24 dB/oct
-    std::array<SvfFilter, 2> filterRight{};
+    VoiceFilter filterLeft, filterRight;
     float filterKeyOctaves = 0.0f;  // key tracking offset, fixed at note on
     float filterEnvOctaves = 0.0f;  // envelope depth in octaves
     float internalRate = 48000.0f;

@@ -18,6 +18,8 @@ double Synth::noteToHz(int midiNote) noexcept {
 void Synth::prepare(double newSampleRate) {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
     effects.prepare(sampleRate); // the next setPatch() sets its parameters
+    for (auto& v : voices)
+        v.allocate(sampleRate * Oversampler::kMaxFactor);
     sustainDown = false;
     pitchBend = 0.0f;
     channels.fill({});
@@ -106,6 +108,9 @@ void Synth::computeTargets() noexcept {
     target.filterEnabled = filter.enabled;
     target.filterMode = filter.mode;
     target.filterSteep = filter.steep;
+    target.filterType = filter.type;
+    target.filterFm = std::clamp(filter.fmAmount, 0.0f, 1.0f);
+    target.filterFmSource = static_cast<std::uint8_t>(std::clamp(filter.fmSource, 0, kNumOperators - 1));
     target.cutoffOctaves = std::log2(std::clamp(filter.cutoff, 20.0f, 20000.0f));
     target.resonance = std::clamp(filter.resonance, 0.0f, 1.0f);
     target.outputGain = patch.volume * kHeadroom;
@@ -146,6 +151,8 @@ void Synth::computeTargets() noexcept {
     frame.filterEnabled = target.filterEnabled;
     frame.filterMode = target.filterMode;
     frame.filterSteep = target.filterSteep;
+    frame.filterType = target.filterType;
+    frame.filterFmSource = target.filterFmSource;
     frame.pan = target.pan;
     frame.outGain = target.outGain;
     frame.driveAmount = target.driveAmount;
@@ -179,6 +186,7 @@ void Synth::smoothStep() noexcept {
     glide(frame.driveMix, target.driveMix);
     glide(frame.cutoffOctaves, target.cutoffOctaves);
     glide(frame.resonance, target.resonance);
+    glide(frame.filterFm, target.filterFm);
     glide(frame.outputGain, target.outputGain);
     for (size_t k = 0; k < 4; ++k)
         glide(frame.macros[k], target.macros[k]);
