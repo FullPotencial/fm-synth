@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "PluginEditor.h"
 
 FMSynthProcessor::FMSynthProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -88,7 +89,7 @@ void FMSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
 }
 
 juce::AudioProcessorEditor* FMSynthProcessor::createEditor() {
-    return new juce::GenericAudioProcessorEditor(*this);
+    return new FMSynthEditor(*this);
 }
 
 void FMSynthProcessor::getStateInformation(juce::MemoryBlock& destData) {
