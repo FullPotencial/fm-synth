@@ -1,10 +1,5 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include "Presets.h"
-
-namespace {
-const juce::Identifier kProgramProperty{"program"};
-}
 
 FMSynthProcessor::FMSynthProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
@@ -91,28 +86,6 @@ void FMSynthProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Midi
         for (int ch = 2; ch < buffer.getNumChannels(); ++ch)
             buffer.clear(ch, 0, numSamples);
     }
-}
-
-int FMSynthProcessor::getNumPrograms() { return static_cast<int>(presets::factory().size()); }
-
-int FMSynthProcessor::getCurrentProgram() {
-    return juce::jlimit(0, getNumPrograms() - 1, static_cast<int>(state.state.getProperty(kProgramProperty, 0)));
-}
-
-void FMSynthProcessor::setCurrentProgram(int index) {
-    const auto& bank = presets::factory();
-    if (index < 0 || index >= static_cast<int>(bank.size()))
-        return;
-    presets::apply(state, bank[static_cast<size_t>(index)]);
-    state.state.setProperty(kProgramProperty, index, nullptr);
-    updateHostDisplay(ChangeDetails().withProgramChanged(true));
-}
-
-const juce::String FMSynthProcessor::getProgramName(int index) {
-    const auto& bank = presets::factory();
-    if (index < 0 || index >= static_cast<int>(bank.size()))
-        return {};
-    return bank[static_cast<size_t>(index)].fullName();
 }
 
 juce::AudioProcessorEditor* FMSynthProcessor::createEditor() {

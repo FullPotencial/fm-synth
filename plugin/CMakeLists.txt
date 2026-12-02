@@ -18,8 +18,6 @@ target_sources(FMSynthPlugin PRIVATE
     Parameters.cpp
     PluginEditor.cpp
     PluginProcessor.cpp
-    Presets.cpp
-    ui/PresetBar.cpp
     ui/AlgorithmView.cpp
     ui/Pages.cpp
     ui/Theme.cpp
