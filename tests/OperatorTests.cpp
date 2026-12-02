@@ -63,3 +63,29 @@ TEST_CASE("Frequencies above Nyquist are clamped", "[operator]") {
     for (float s : render(op, 1000))
         REQUIRE(std::isfinite(s));
 }
+
+TEST_CASE("Every waveform stays within -1..1", "[operator]") {
+    for (int w = 0; w < fmsynth::kNumWaveforms; ++w) {
+        Operator op;
+        op.setSampleRate(48000.0);
+        op.setFrequency(97.0);
+        op.setWaveform(static_cast<fmsynth::Waveform>(w));
+        op.reset();
+        float peak = 0.0f;
+        for (int n = 0; n < 48000; ++n) {
+            const float s = op.process(0.0f);
+            REQUIRE(std::isfinite(s));
+            peak = std::max(peak, std::abs(s));
+        }
+        INFO("waveform " << w);
+        CHECK(peak <= 1.0001f);
+        CHECK(peak > 0.5f);
+    }
+}
+
+TEST_CASE("Half-wave shapes never go negative", "[operator]") {
+    using fmsynth::Waveform;
+    for (auto w : {Waveform::HalfSine, Waveform::AbsSine, Waveform::QuarterSine, Waveform::CamelSine})
+        for (int n = 0; n < 1000; ++n)
+            REQUIRE(Operator::shape(w, n * 0.0137) >= 0.0f);
+}

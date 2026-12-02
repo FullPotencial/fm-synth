@@ -2,7 +2,8 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
-#include "fmsynth/Engine.h"
+#include "Parameters.h"
+#include "fmsynth/Synth.h"
 
 class FMSynthProcessor final : public juce::AudioProcessor {
 public:
@@ -23,6 +24,8 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
 
+    juce::AudioProcessorValueTreeState& getState() noexcept { return state; }
+
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
@@ -33,14 +36,14 @@ public:
     void setStateInformation(const void* data, int sizeInBytes) override;
 
 private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void handleMidi(const juce::MidiMessage& message);
+    void render(int start, int count);
 
     juce::AudioProcessorValueTreeState state;
-    std::atomic<float>* ratioParam = nullptr;
-    std::atomic<float>* indexParam = nullptr;
-    fmsynth::Engine engine;
-    std::vector<float> monoBuffer;
+    params::Bindings bindings;
+    fmsynth::Patch patch;
+    fmsynth::Synth synth;
+    std::vector<float> leftBuffer, rightBuffer;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(FMSynthProcessor)
 };

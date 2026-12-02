@@ -1,0 +1,67 @@
+#pragma once
+
+#include "fmsynth/Envelope.h"
+#include "fmsynth/Operator.h"
+
+#include <array>
+
+namespace fmsynth {
+
+inline constexpr int kNumOperators = 6;
+
+enum class PhaseMode : int {
+    KeySync = 0, // restart at `phase` on every note
+    Free,        // keep running from wherever the voice left it
+    Random,      // restart at a random point on every note
+};
+
+struct OperatorParams {
+    // Frequency = note * coarse * (1 + fine) * 2^(detuneCents / 1200) + detuneHz,
+    // or fixedHz (+ the same detune) when `fixed` is on.
+    float coarse = 1.0f; // 0.5, or 1..32
+    float fine = 0.0f;   // 0..0.999
+    bool fixed = false;
+    float fixedHz = 440.0f;
+    float detuneCents = 0.0f; // -100..100
+    float detuneHz = 0.0f;    // -10..10
+
+    // 0..100 on a logarithmic curve (see levelToGain). On a carrier this is
+    // loudness; on a modulator it sets the modulation index.
+    float level = 100.0f;
+    // 0..100, same curve: how much of this operator goes to the output.
+    // Above 0 makes the operator a carrier.
+    float out = 0.0f;
+    float pan = 0.0f; // -1 (left) .. 1 (right)
+
+    Waveform waveform = Waveform::Sine;
+    PhaseMode phaseMode = PhaseMode::KeySync;
+    float phase = 0.0f; // start point in cycles (0..1) for KeySync
+
+    EnvelopeShape envelope = EnvelopeShape::adsr(0.005f, 1.0f, 0.7f, 0.3f);
+};
+
+struct Patch {
+    std::array<OperatorParams, kNumOperators> ops{};
+
+    // matrix[i][j] (0..1): how much operator j modulates operator i.
+    // The diagonal is self-feedback. Operators are indexed from 0 here and
+    // numbered from 1 in the UI.
+    std::array<std::array<float, kNumOperators>, kNumOperators> matrix{};
+
+    float volume = 1.0f;              // linear output gain
+    float velocitySensitivity = 1.0f; // 0..1
+    float pitchBendRange = 2.0f;      // semitones
+    int maxVoices = 16;               // 1..32
+};
+
+// Level/Out 0..100 to a linear gain. Logarithmic like the DX7 output level:
+// each step is 0.75 dB, so 100 = 1.0, 92 = 0.5, 0 = silence.
+float levelToGain(float level) noexcept;
+
+// Peak phase deviation, in radians, that a matrix cell of 1.0 gives when the
+// modulator plays at full level (Level 100). 4 pi, about the DX7's maximum.
+inline constexpr float kMaxModulationIndex = 4.0f * 3.14159265358979f;
+// Same for the diagonal (self-feedback), which goes unstable much sooner.
+inline constexpr float kMaxFeedback = 3.14159265358979f;
+
+} // namespace fmsynth

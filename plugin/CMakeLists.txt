@@ -15,6 +15,7 @@ juce_add_plugin(FMSynthPlugin
     AU_MAIN_TYPE kAudioUnitType_MusicDevice)
 
 target_sources(FMSynthPlugin PRIVATE
+    Parameters.cpp
     PluginProcessor.cpp)
 
 target_compile_definitions(FMSynthPlugin PUBLIC
